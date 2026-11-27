@@ -59,7 +59,7 @@ Runs the complete estimation workflow:
 | `n_regions` | `int` | Number of regions processed |
 | `n_observations` | `int` | Total observations |
 | `output_csv` | `str` | Path to output CSV file |
-| `output_json` | `str` | Path to global results JSON |
+| `output_global_json` | `str` | Path to global results JSON |
 | `timings` | `dict` | Timing for each pipeline stage |
 
 ---
@@ -141,6 +141,9 @@ y = gamma * log_income + FE(region x temp_bin x sign) + FE(year) + epsilon
 |-----|------|-------------|
 | `gamma` | `float` | Point estimate of income elasticity |
 | `gamma_se` | `float` | Clustered standard error |
+| `gamma_se_iid` | `float` | IID (homoskedastic) standard error |
+| `gamma_se_hc1` | `float` | HC1 standard error, no clustering |
+| `gamma_se_clustered` | `float` | Two-way clustered standard error, equal to `gamma_se` |
 | `gamma_quantiles` | `list` | 19 quantiles from N(gamma, SE) |
 | `r_squared` | `float` | R-squared of the FE regression |
 | `n_obs` | `int` | Number of observations |
@@ -271,7 +274,7 @@ Creates three output files:
 
 **Returns:**
 
-`dict` with keys `csv`, `json`, `metadata` containing paths to output files.
+`dict` with keys `csv`, `global_json`, `metadata_json` containing paths to output files.
 
 **CSV columns (12 total):**
 

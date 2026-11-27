@@ -58,6 +58,9 @@ def estimate_gamma(
 
         - gamma : float - Point estimate of income elasticity
         - gamma_se : float - Clustered standard error
+        - gamma_se_iid : float - IID (homoskedastic) standard error
+        - gamma_se_hc1 : float - HC1 standard error, no clustering
+        - gamma_se_clustered : float - Two-way clustered standard error, equal to gamma_se
         - gamma_quantiles : list - 19 quantiles from N(gamma, SE)
         - r_squared : float - R-squared of the FE regression
         - n_obs : int - Number of observations

@@ -164,7 +164,7 @@ class FlexDamagePipeline:
             - n_regions : int - Number of regions processed
             - n_observations : int - Total observations
             - output_csv : str - Path to output CSV file
-            - output_json : str - Path to global results JSON
+            - output_global_json : str - Path to global results JSON
             - timings : dict - Timing for each pipeline stage
         """
         summary = {

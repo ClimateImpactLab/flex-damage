@@ -101,8 +101,8 @@ class TestGammaEstimation:
             load_standardized(con, std_path)
             result = estimate_gamma(con, config)
 
-            # HC0 SE should always be present
-            assert result["gamma_se_hc0"] > 0
+            # HC1 SE should always be present
+            assert result["gamma_se_hc1"] > 0
 
             # Clustered SE should be present when enabled
             if config.estimation.gamma.cluster_se:

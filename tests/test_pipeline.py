@@ -34,8 +34,8 @@ class TestPipeline:
         csv_path = Path(summary["output_csv"])
         assert csv_path.exists()
 
-        # Check JSON exists
-        json_path = Path(summary["output_json"])
+        # Check global results JSON exists
+        json_path = Path(summary["output_global_json"])
         assert json_path.exists()
 
     def test_pipeline_output_has_correct_columns(self, test_config_path, temp_dir):
