@@ -5,10 +5,6 @@ Tests for build module (readers and standardize).
 import pandas as pd
 import pytest
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-
 from flexdamage.build.readers import detect_format, read_csv, read_source
 from flexdamage.build.standardize import standardize
 from flexdamage.config import load_config
