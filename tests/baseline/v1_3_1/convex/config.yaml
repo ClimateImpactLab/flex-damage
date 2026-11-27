@@ -1,0 +1,60 @@
+# Baseline case: the toy configuration (configs/examples/toy_agriculture.yaml) on
+# synthetic.csv, with the convex constraint (beta min 0) in place of the concave one.
+# The test converts synthetic.csv to synthetic.parquet and sets the data path and the
+# output directories.
+
+run:
+  name: toy_convex
+  description: "Toy config with the convex constraint"
+
+sector:
+  name: agriculture
+  subsector: corn
+  units: physical
+  adaptation: na
+
+data:
+  source: synthetic.parquet
+  format: parquet
+
+  columns:
+    y: log_yield_impact
+    temperature: temperature_anomaly
+    income: gdppc
+    weight: pop
+    region: region
+    year: year
+    sdev: null
+    scenario_columns:
+      - rcp
+      - ssp
+
+  income_is_log: false
+
+estimation:
+  formula: "alpha * T + beta * T**2"
+
+  gamma:
+    method: fixed_effects
+    temperature_bins: 0.5
+    cluster_se: true
+    include_sign_in_fe: true
+    n_quantiles: 5
+    trim_percentile: 0.05
+
+  regional:
+    min_observations: 5
+    ridge_lambda: 1.0e-8
+
+  constraints:
+    - parameter: beta
+      type: min
+      value: 0
+
+output:
+  results_dir: output
+  parameters_dir: output
+
+execution:
+  workers: 1
+  memory_limit_gb: 8
