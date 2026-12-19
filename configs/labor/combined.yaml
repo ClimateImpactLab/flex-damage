@@ -1,33 +1,29 @@
-# =============================================================================
-# FlexDamage v3 - Labor Combined (all workers) Configuration
-# =============================================================================
-# Data: aggregated labor damages from build_labor_input.py
-# Full-adaptation impact = main.rebased - histclim.rebased (per CIL rebasing memo)
-# Constraint: beta <= 0 (concavity, inverted-U - impact curve bends down as
-# productivity losses accelerate with heat)
+# Labor, all workers, physical, by impact region. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: labor_combined_ir
-  description: "Labor productivity response estimation (all workers) - Impact Region resolution"
+  name: labor_combined
+  description: "Labor, all workers, physical layer, impact region resolution"
 
 sector:
   name: labor
   subsector: combined
-  units: "mins_per_worker_per_day"
-  units_description: "Change in productive minutes per worker per day for all workers attributable to climate change, rebased to 2005 baseline. Negative = productivity loss; positive = gain. The IR-level nc4 attribute mislabels this as portion but the values match the projection system's mins/worker/day pop-aggregated convention."
-  adaptation: fulladapt
-  source_variable: "rebased"
-  source_nc4_main: "uninteracted_main_model.nc4"
-  source_nc4_hist: "uninteracted_main_model-histclim.nc4"
+  layer: physical
+  units: "minutes per worker per day"
+  units_description: "Change in productive minutes per worker per day for all workers attributable to climate change. Negative is a loss."
   methodology_ref: "The art of rebasing and histclim (CIL, 2020), Section 2.3.1 and Addendum Section 4"
+  adaptation: fulladapt
 
 data:
-  source: /scratch/midway3/cadavidsanchez/flex-damages/labor/full/labor_aggregated_full.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/labor/physical/ir/labor_ir_weighted.parquet
   format: parquet
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
 
   columns:
     y: labor_combined
-    temperature: temperature_anomaly
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
@@ -44,27 +40,30 @@ estimation:
 
   gamma:
     method: fixed_effects
+    dependent: log_abs
+    backend: pyfixest
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
+    bounds:
+      class: physical
 
   regional:
     min_observations: 10
     ridge_lambda: 1.0e-8
 
-  # Labor uses beta <= 0 (concavity constraint)
-  # Productivity response bends down as heat stress accelerates losses
   constraints:
     - parameter: beta
       type: max
       value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/results/labor/combined
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/parameters
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
 
 execution:
   workers: 0
-  memory_limit_gb: 100
+  memory_limit_gb: 200

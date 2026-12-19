@@ -1,29 +1,30 @@
-# =============================================================================
-# FlexDamage v3 - energy non_electricity_country Country-Level Configuration
-# =============================================================================
-# Country-resolution analog of non_electricity.yaml. Same estimation logic,
-# different input parquet (country-aggregated) and output naming.
+# Energy, other fuels, physical, by country. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: energy_non_electricity_country_ir
-  description: "energy non_electricity response estimation - Country resolution"
+  name: energy_non_electricity_country
+  description: "Energy, other fuels, physical layer, country resolution"
 
 sector:
   name: energy
   subsector: non_electricity_country
-  units: "kWh_per_capita"
-  units_description: "kWh per capita for non electricity, rebased to 2005 baseline; pre-aggregated to country in projection system"
+  layer: physical
+  units: "kWh per person per year"
+  units_description: "Change in energy consumption per person (other fuels) attributable to climate change. Positive is more energy consumed."
+  methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
   adaptation: fulladapt
   resolution: country
 
 data:
-  source: /scratch/midway3/cadavidsanchez/flex-damages/energy/country_keepmc_full/energy_aggregated_country_keepmc_full.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/energy/physical/country/energy_country_weighted_20261215-1906.parquet
   format: parquet
-  collapse_mc: false   # default: keep all MC draws
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
 
   columns:
     y: energy_non_electricity
-    temperature: temperature_anomaly
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
@@ -40,12 +41,15 @@ estimation:
 
   gamma:
     method: fixed_effects
-    backend: fixest        # R fixest (50-200x faster on big keep-MC datasets)
+    dependent: log_abs
+    backend: pyfixest
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
+    bounds:
+      class: open
 
   regional:
     min_observations: 5
@@ -57,9 +61,10 @@ estimation:
       value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/results/energy/non_electricity_country
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/parameters
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
 
 execution:
   workers: 0
-  memory_limit_gb: 60
+  memory_limit_gb: 200
