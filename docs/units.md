@@ -83,6 +83,10 @@ For every `(sector, subsector, resolution)` combination on Zenodo:
 | `<sector>__<sub>__metadata.json` | Full run config + summary statistics |
 | `<sector>__<sub>__README.md` | Per-sector unit summary and provenance |
 
+A dataset with a layer has it after the subsector in these names
+(`<sector>__<sub>__<layer>__...`), and its folder in the archive is
+`<sector>/<layer>/<resolution>/<sub>/`.
+
 ## Reproducing
 
 Code: <https://github.com/ClimateImpactLab/flex-damage>.

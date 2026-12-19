@@ -59,7 +59,11 @@ $\rho$, $\zeta$, $\eta$ computed in a single SQL pass.
 
 ### 5. Export
 
-12-column CSV + metadata JSON.
+12-column CSV + metadata JSON. The rows are sorted by region and, inside a
+region, by gamma quantile. With `output.quantile_column: true` a 13th column,
+`quantile`, holds the probability of the gamma quantile of each row. With
+`sector.layer` set to `physical` or `valued`, the layer follows the subsector
+in the file names, as in `mortality__allcause__valued__regional_parameters.csv`.
 
 ## Configuration
 

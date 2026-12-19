@@ -4,6 +4,7 @@ Tests for full pipeline integration.
 
 import json
 from pathlib import Path
+from unittest import mock
 
 import duckdb
 import pandas as pd
@@ -387,3 +388,128 @@ class TestPipeline:
             "flag": True,
         }
         assert "**Unit class:** physical, gamma outside its expected range (flagged)" in readme
+
+    def test_pipeline_without_layer_names_files_as_before(self, test_config_path, temp_dir):
+        """Test that a config without a layer writes the file names and columns of 1.3.1."""
+        summary = FlexDamagePipeline(test_config_path).run()
+
+        df = pd.read_csv(summary["output_csv"])
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+
+        assert Path(summary["output_csv"]).name == "test__synthetic__regional_parameters.csv"
+        assert "layer" not in metadata["sector"]
+        assert list(df.columns) == PARAMETER_COLUMNS
+        assert metadata["output"]["quantile_column"] is False
+
+    def test_pipeline_names_files_by_layer(self, test_config, temp_dir):
+        """Test that two configs that differ by the layer alone write different files."""
+        for layer in ["physical", "valued"]:
+            test_config["sector"]["layer"] = layer
+            config_path = temp_dir / f"config_{layer}.yaml"
+            config_path.write_text(yaml.dump(test_config))
+            summary = FlexDamagePipeline(config_path).run()
+
+            metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+            assert Path(summary["output_csv"]).name == (
+                f"test__synthetic__{layer}__regional_parameters.csv"
+            )
+            assert metadata["sector"]["layer"] == layer
+
+        for layer in ["physical", "valued"]:
+            for filetype in ["regional_parameters.csv", "global_results.json", "README.md"]:
+                assert (temp_dir / f"test__synthetic__{layer}__{filetype}").exists()
+
+    def test_config_refuses_unknown_layer(self, test_config, temp_dir):
+        """Test that a layer other than physical or valued is refused."""
+        test_config["sector"]["layer"] = "monetary"
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+
+        with pytest.raises(ValueError, match="sector.layer"):
+            load_config(config_path)
+
+    def test_pipeline_writes_quantile_column(self, test_config, temp_dir):
+        """Test that the quantile column has the probability of the gamma of every row."""
+        test_config["output"]["quantile_column"] = True
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+
+        df = pd.read_csv(summary["output_csv"])
+        global_results = json.loads(Path(summary["output_global_json"]).read_text())
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+        readme = (temp_dir / "test__synthetic__README.md").read_text()
+
+        assert list(df.columns) == PARAMETER_COLUMNS + ["quantile"]
+        for _, rows in df.groupby("region"):
+            assert rows["quantile"].tolist() == pytest.approx([0.05, 0.275, 0.5, 0.725, 0.95])
+            assert rows["gamma"].tolist() == pytest.approx(global_results["gamma_quantiles"])
+        assert metadata["output"]["quantile_column"] is True
+        assert "| `quantile` | Probability of the gamma quantile of this row." in readme
+
+    @pytest.mark.parametrize("quantile_column", [False, True])
+    def test_pipeline_fixed_gamma_has_a_row_per_quantile(
+        self, test_config, temp_dir, quantile_column
+    ):
+        """Test that a fixed gamma counts its quantiles and its rows can be told apart."""
+        test_config["estimation"]["gamma"]["fixed"] = 0.5
+        test_config["output"]["quantile_column"] = quantile_column
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+
+        df = pd.read_csv(summary["output_csv"])
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+        readme = (temp_dir / "test__synthetic__README.md").read_text()
+
+        assert (df["gamma"] == 0.5).all()
+        assert (df.groupby("region").size() == 5).all()
+        assert metadata["output_stats"]["n_gamma_quantiles"] == 5
+        assert "- **Gamma quantiles:** 5" in readme
+        if quantile_column:
+            assert (df.groupby("region")["quantile"].nunique() == 5).all()
+
+    def test_export_stops_on_missing_quantile_column(self, test_config, temp_dir):
+        """Test that the export stops when the quantile column is asked for and missing."""
+        test_config["output"]["quantile_column"] = True
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        config = load_config(config_path)
+        regional = pd.DataFrame([dict.fromkeys(PARAMETER_COLUMNS, 0.5)])
+        global_results = {"gamma": 0.5, "gamma_se": 0.01, "r_squared": 0.9}
+
+        with pytest.raises(ValueError, match="missing columns: \\['quantile'\\]"):
+            export_parameters(regional, global_results, config)
+
+    def test_pipeline_rows_are_sorted_by_region_and_quantile(self, test_config_path, temp_dir):
+        """Test that the rows come by region and, inside a region, by gamma quantile."""
+        summary = FlexDamagePipeline(test_config_path).run()
+
+        df = pd.read_csv(summary["output_csv"])
+
+        assert df["region"].tolist() == sorted(df["region"])
+        for _, rows in df.groupby("region"):
+            assert rows["gamma"].is_monotonic_increasing
+
+    def test_pipeline_two_runs_write_rows_in_the_same_order(self, test_config_path, temp_dir):
+        """Test that two runs of one config write their rows in the same order."""
+        rows = []
+        for _ in range(2):
+            summary = FlexDamagePipeline(test_config_path).run()
+            rows.append(pd.read_csv(summary["output_csv"], usecols=["region", "gamma"], dtype=str))
+
+        assert rows[0].equals(rows[1])
+
+    def test_pipeline_two_runs_write_the_same_bytes_on_one_thread(
+        self, test_config_path, temp_dir
+    ):
+        """Test that two runs of one config write the same file with DuckDB on one thread."""
+        # The order of the rows is tested above. On several threads the sums are added
+        # in another order from run to run, which moves the last digits of the error terms
+        files = []
+        with mock.patch("os.cpu_count", return_value=1):
+            for _ in range(2):
+                summary = FlexDamagePipeline(test_config_path).run()
+                files.append(Path(summary["output_csv"]).read_bytes())
+
+        assert files[0] == files[1]
