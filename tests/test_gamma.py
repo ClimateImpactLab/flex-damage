@@ -15,7 +15,7 @@ import yaml
 
 from flexdamage.build.standardize import standardize, load_standardized
 from flexdamage.config import load_config
-from flexdamage.estimation.gamma import estimate_gamma
+from flexdamage.estimation.gamma import _gamma_band, estimate_gamma
 
 from conftest import TRUE_GAMMA
 
@@ -335,3 +335,75 @@ class TestGammaOptions:
 
         with pytest.raises(ValueError, match="not implemented"):
             fit_gamma(test_config, temp_dir)
+
+    @pytest.mark.parametrize(
+        "unit_class, lower, upper, flag",
+        [
+            ("physical", None, 0.0, False),
+            ("monetary", 0.0, 1.0, True),
+            ("open", None, None, False),
+        ],
+    )
+    def test_gamma_band_of_unit_class(self, log_config, temp_dir, unit_class, lower, upper, flag):
+        """Test that a unit class gives its band and flag and leaves gamma as fitted."""
+        plain = fit_gamma(log_config, temp_dir)
+        log_config["estimation"]["gamma"]["bounds"] = {"class": unit_class}
+        result = fit_gamma(log_config, temp_dir)
+        band = result["gamma_band"]
+
+        assert "gamma_band" not in plain
+        assert (band["class"], band["lower"], band["upper"]) == (unit_class, lower, upper)
+        assert band["flag"] is flag
+        assert (band["distance_se"] > 3) == flag
+        assert result["gamma"] == plain["gamma"]
+        assert result["gamma_quantiles"] == plain["gamma_quantiles"]
+
+    @pytest.mark.parametrize(
+        "gamma, gamma_se, unit_class, distance_se, flag",
+        [
+            (-0.2, 0.1, "physical", 0.0, False),
+            (0.0, 0.1, "physical", 0.0, False),
+            (0.2, 0.1, "physical", 2.0, False),
+            (0.75, 0.25, "physical", 3.0, False),
+            (-0.75, 0.25, "monetary", 3.0, False),
+            (0.4, 0.1, "physical", 4.0, True),
+            (-0.4, 0.1, "monetary", 4.0, True),
+            (1.5, 0.25, "monetary", 2.0, False),
+            (5.0, 0.1, "open", 0.0, False),
+            (0.0, 0.0, "physical", 0.0, False),
+            (1.0, 0.0, "monetary", 0.0, False),
+            (0.5, 0.0, "physical", None, True),
+            (float("nan"), 0.1, "physical", None, True),
+            (-0.2, float("nan"), "physical", None, True),
+        ],
+    )
+    def test_gamma_band_distance(self, gamma, gamma_se, unit_class, distance_se, flag):
+        """Test the distance of gamma outside its band and the flag above 3 standard errors."""
+        band = _gamma_band(gamma, gamma_se, unit_class)
+
+        assert band["distance_se"] == distance_se
+        assert band["flag"] is flag
+        assert band["flag_above"] == 3.0
+
+    def test_gamma_band_of_fixed_gamma(self, log_config, temp_dir, caplog):
+        """Test that the band is checked on the fixed gamma, with a warning when flagged."""
+        log_config["estimation"]["gamma"]["bounds"] = {"class": "physical"}
+        log_config["estimation"]["gamma"]["fixed"] = 0.0
+        inside = fit_gamma(log_config, temp_dir)
+        log_config["estimation"]["gamma"]["fixed"] = 0.5
+        with caplog.at_level("WARNING", logger="flexdamage.estimation.gamma"):
+            outside = fit_gamma(log_config, temp_dir)
+
+        assert (inside["gamma_band"]["distance_se"], inside["gamma_band"]["flag"]) == (0.0, False)
+        assert (outside["gamma_band"]["distance_se"], outside["gamma_band"]["flag"]) == (None, True)
+        assert "outside the physical band" in caplog.text
+
+    def test_gamma_band_with_comparison_temperature(self, log_config, temp_dir):
+        """Test that the band is checked on the main gamma, not on the comparison one."""
+        log_config["estimation"]["gamma"]["bounds"] = {"class": "monetary"}
+        log_config["data"]["columns"]["comparison_temperature"] = "temperature_other"
+        log_config["data"]["comparison_temperature_reference_period"] = [1986, 2005]
+        result = fit_gamma(log_config, temp_dir)
+
+        assert result["gamma_band"] == _gamma_band(result["gamma"], result["gamma_se"], "monetary")
+        assert "gamma_band" not in result["gamma_comparison"]

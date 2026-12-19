@@ -133,7 +133,7 @@ def export_parameters(
         "gamma_quantiles": global_results.get("gamma_quantiles", []),
     }
     # Keys that exist only when an option of the gamma step is set
-    for key in ("gamma_fitted", "gamma_comparison"):
+    for key in ("gamma_fitted", "gamma_comparison", "gamma_band"):
         if key in global_results:
             global_results_data[key] = global_results[key]
 
@@ -183,6 +183,7 @@ def export_parameters(
             "gamma_backend": global_results.get("backend"),
             "gamma_dependent": global_results.get("dependent"),
             "gamma_fixed": config.estimation.gamma.fixed,
+            "gamma_bounds_class": config.estimation.gamma.bounds.unit_class,
             "gamma_cluster": global_results.get("cluster"),
             "gamma_n_zero_dropped": global_results.get("n_zero_dropped"),
             "gamma_negative_weight_share": global_results.get("negative_weight_share"),
@@ -250,6 +251,19 @@ def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> 
     else:
         se_text = f" (SE: {gamma_se:.4g})" if gamma_se else ""
         gamma_line = f"- **Globally-fitted gamma:** {gamma:.6g}{se_text}"
+
+    band = global_results.get("gamma_band")
+    if band:
+        if band["distance_se"] == 0:
+            where = "gamma inside its expected range"
+        elif band["distance_se"] is None:
+            where = "gamma outside its expected range"
+        else:
+            where = f"gamma {band['distance_se']:.1f} standard errors outside its expected range"
+        if band["class"] == "open":
+            where = "no expected range"
+        flagged = " (flagged)" if band["flag"] else ""
+        gamma_line += f"\n- **Unit class:** {band['class']}, {where}{flagged}"
 
     constraint_lines = "\n".join(
         f"  - {c.get('parameter')}: {c.get('type')} {c.get('value')}" for c in constraints

@@ -72,6 +72,15 @@ the standard error is clustered by that column. With a
 `comparison_temperature` column the regression is run a second time with
 the bins of that column, and its $\gamma$ is reported beside the main one.
 
+`estimation.gamma.bounds.class` says whether the outcome is physical,
+monetary or open. A physical outcome is expected to have $\gamma$ below 0
+and a monetary one between 0 and 1. An open one has no expected range and
+is never flagged. With a class set, the results give the distance of the
+reported $\gamma$ outside that range in standard errors, and flag it when
+it is more than 3. For a fixed $\gamma$ the value checked is the fixed
+one. Nothing is truncated: $\gamma$ and its quantiles are not changed.
+The class needs `dependent: log_abs`.
+
 **Code**: [`estimate_gamma()`](https://climateimpactlab.github.io/flex-damage/api/#estimate_gamma)
 
 ### 3. Global polynomial

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # =============================================================================
@@ -166,6 +166,19 @@ class DataSettings(BaseModel):
 # =============================================================================
 
 
+class GammaBounds(BaseModel):
+    """Expected range of gamma, given the unit class of the outcome."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    unit_class: Optional[Literal["physical", "monetary", "open"]] = Field(
+        None,
+        alias="class",
+        description="Unit class of the outcome: physical (gamma expected below 0), "
+                    "monetary (between 0 and 1) or open (no expected range)",
+    )
+
+
 class GammaSettings(BaseModel):
     """Gamma (income elasticity) estimation settings."""
 
@@ -221,10 +234,14 @@ class GammaSettings(BaseModel):
         description="Trim bottom X% of |y| values before estimation",
     )
 
+    bounds: GammaBounds = Field(default_factory=GammaBounds)
+
     @model_validator(mode="after")
     def validate_dependent(self) -> "GammaSettings":
         if self.dependent == "log_abs" and not self.include_sign_in_fe:
             raise ValueError("dependent 'log_abs' requires include_sign_in_fe")
+        if self.bounds.unit_class is not None and self.dependent != "log_abs":
+            raise ValueError("bounds.class requires dependent 'log_abs'")
         return self
 
 

@@ -30,6 +30,16 @@ from ..config import RunConfig
 
 logger = logging.getLogger(__name__)
 
+# Expected range of gamma by unit class of the outcome, None for an open end
+GAMMA_BANDS = {
+    "physical": (None, 0.0),
+    "monetary": (0.0, 1.0),
+    "open": (None, None),
+}
+
+# A gamma further outside its band than this many standard errors is flagged
+BAND_FLAG_DISTANCE = 3.0
+
 
 def estimate_gamma(
     con: duckdb.DuckDBPyConnection,
@@ -77,6 +87,8 @@ def estimate_gamma(
         - gamma_fitted : dict - Fitted gamma and its standard errors, only when gamma is fixed
         - gamma_comparison : dict - Gamma with the bins of the comparison temperature, only when
           the input has that column
+        - gamma_band : dict - Band of the unit class, distance of the reported gamma outside it
+          in standard errors and flag, only when the config sets a class
 
     Notes
     -----
@@ -125,7 +137,47 @@ def estimate_gamma(
             gamma_config.fixed, 0.0, gamma_config.n_quantiles
         )
 
+    # Compare the reported gamma, fixed or fitted, with the band of its unit class.
+    # Nothing is truncated
+    unit_class = gamma_config.bounds.unit_class
+    if unit_class is not None:
+        band = _gamma_band(result["gamma"], result["gamma_se"], unit_class)
+        if band["flag"]:
+            if band["distance_se"] is None:
+                how_far = "with no finite distance in standard errors"
+            else:
+                how_far = f"by {band['distance_se']:.1f} standard errors"
+            logger.warning(
+                f"Gamma {result['gamma']:.6f} is outside the {unit_class} band {how_far}"
+            )
+        result["gamma_band"] = band
+
     return result
+
+
+def _gamma_band(gamma: float, gamma_se: float, unit_class: str) -> Dict:
+    """Return the band of a unit class and how far outside it gamma is, in standard errors."""
+    lower, upper = GAMMA_BANDS[unit_class]
+    band = {"class": unit_class, "lower": lower, "upper": upper, "flag_above": BAND_FLAG_DISTANCE}
+
+    # A gamma or a standard error that is not a number cannot be placed, so it is flagged
+    if not (np.isfinite(gamma) and np.isfinite(gamma_se)):
+        return {**band, "distance_se": None, "flag": True}
+
+    outside = max(
+        0.0,
+        lower - gamma if lower is not None else 0.0,
+        gamma - upper if upper is not None else 0.0,
+    )
+    if outside == 0:
+        distance_se = 0.0
+    elif gamma_se > 0:
+        distance_se = float(outside / gamma_se)
+    else:
+        # Outside the band with no standard error, so no finite distance
+        distance_se = None
+    flag = outside > 0 and (distance_se is None or distance_se > BAND_FLAG_DISTANCE)
+    return {**band, "distance_se": distance_se, "flag": bool(flag)}
 
 
 def _fit_gamma(con: duckdb.DuckDBPyConnection, config: RunConfig, temperature: str) -> Dict:
