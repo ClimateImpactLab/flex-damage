@@ -485,6 +485,11 @@ def _estimate_gamma_fixest_r(
     }
 
 
+def quantile_probabilities(n_quantiles: int) -> List[float]:
+    """Return the probabilities of the gamma quantiles, evenly spaced from 0.05 to 0.95."""
+    return np.linspace(0.05, 0.95, n_quantiles).tolist()
+
+
 def _compute_quantiles(gamma: float, gamma_se: float, n_quantiles: int) -> List[float]:
     """
     Generate gamma quantiles using normal distribution.
@@ -498,7 +503,7 @@ def _compute_quantiles(gamma: float, gamma_se: float, n_quantiles: int) -> List[
         return [gamma] * n_quantiles
 
     # Quantile probabilities: evenly spaced from 0.05 to 0.95
-    probs = np.linspace(0.05, 0.95, n_quantiles)
+    probs = quantile_probabilities(n_quantiles)
     quantiles = norm.ppf(probs, loc=gamma, scale=gamma_se)
 
     return quantiles.tolist()

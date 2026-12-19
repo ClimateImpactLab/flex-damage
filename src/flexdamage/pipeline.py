@@ -29,7 +29,7 @@ import pandas as pd
 from .build.standardize import standardize
 from .config import RunConfig, load_config
 from .estimation.errors import compute_all_error_terms
-from .estimation.gamma import estimate_gamma
+from .estimation.gamma import estimate_gamma, quantile_probabilities
 from .estimation.regional import fit_regional_polynomials
 from .export.parameters import export_parameters
 
@@ -238,7 +238,17 @@ class FlexDamagePipeline:
             empty = [i + 1 for i, regional in enumerate(all_regional) if regional.empty]
             if empty:
                 raise RuntimeError(f"No regional results for gamma quantiles {empty}")
+            # Each row gets the probability of its gamma quantile, and the rows are sorted
+            # by region and probability so that two runs write them in the same order
+            probabilities = quantile_probabilities(len(gamma_quantiles))
+            all_regional = [
+                regional.assign(quantile=probability)
+                for regional, probability in zip(all_regional, probabilities)
+            ]
             regional_results = pd.concat(all_regional, ignore_index=True)
+            regional_results = regional_results.sort_values(
+                ["region", "quantile"], kind="stable", ignore_index=True
+            )
             summary["n_parameter_rows"] = len(regional_results)
 
             # Step 6: Export

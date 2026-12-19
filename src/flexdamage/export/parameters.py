@@ -6,6 +6,8 @@ Output files (per sector/subsector):
     {sector}__{subsector}__global_results.json       gamma estimation results
     {sector}__{subsector}__metadata.json             run configuration and statistics
 
+With sector.layer set, the names are {sector}__{subsector}__{layer}__...
+
 CSV format (12 columns, one row per region x gamma quantile):
     region      : VARCHAR   region identifier
     gamma       : DOUBLE    gamma quantile value used
@@ -19,6 +21,9 @@ CSV format (12 columns, one row per region x gamma quantile):
     eta         : DOUBLE    std dev of residual noise
     rsqr1       : DOUBLE    R^2 of regional polynomial fit
     rsqr2       : DOUBLE    R^2 of error term fit
+
+With output.quantile_column set, a 13th column follows:
+    quantile    : DOUBLE    probability of the gamma quantile of the row
 """
 
 import json
@@ -49,6 +54,9 @@ PARAMETER_COLUMNS = [
     "rsqr1",
     "rsqr2",
 ]
+
+# Optional 13th column, the probability of the gamma quantile of the row
+QUANTILE_COLUMN = "quantile"
 
 
 def export_parameters(
@@ -104,18 +112,28 @@ def export_parameters(
     # Ensure all required columns exist
     df = regional_results.copy()
 
-    missing = [col for col in PARAMETER_COLUMNS if col not in df.columns]
+    columns = list(PARAMETER_COLUMNS)
+    if config.output.quantile_column:
+        columns.append(QUANTILE_COLUMN)
+
+    missing = [col for col in columns if col not in df.columns]
     if missing:
         raise ValueError(f"Regional results are missing columns: {missing}")
 
+    # Count the quantiles by their probability where the rows have it,
+    # since a fixed gamma has the same value in every quantile
+    if QUANTILE_COLUMN in df.columns:
+        n_quantiles = df[QUANTILE_COLUMN].nunique()
+    else:
+        n_quantiles = df["gamma"].nunique()
+
     # Select and order columns
-    df = df[PARAMETER_COLUMNS]
+    df = df[columns]
 
     # Write CSV
     df.to_csv(csv_path, index=False, float_format="%.10g")
 
     n_regions = df["region"].nunique()
-    n_quantiles = df["gamma"].nunique()
     n_rows = len(df)
 
     logger.info(f"Exported {n_rows} rows ({n_regions} regions × {n_quantiles} quantiles) to {csv_path}")
@@ -193,6 +211,7 @@ def export_parameters(
                 for c in config.estimation.constraints
             ],
         },
+        "output": {"quantile_column": config.output.quantile_column},
         "output_stats": {
             "n_regions": n_regions,
             "n_gamma_quantiles": n_quantiles,
@@ -265,6 +284,14 @@ def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> 
         flagged = " (flagged)" if band["flag"] else ""
         gamma_line += f"\n- **Unit class:** {band['class']}, {where}{flagged}"
 
+    quantile_name = ""
+    quantile_row = ""
+    if metadata.get("output", {}).get("quantile_column"):
+        quantile_name = ", quantile"
+        quantile_row = (
+            "\n| `quantile` | Probability of the gamma quantile of this row. | dimensionless |"
+        )
+
     constraint_lines = "\n".join(
         f"  - {c.get('parameter')}: {c.get('type')} {c.get('value')}" for c in constraints
     ) or "  (none)"
@@ -296,7 +323,7 @@ D(T, Y) = ({formula}) * Y^gamma
 
 | File | Contents |
 |------|----------|
-| `{filename_base}__regional_parameters.csv` | One row per (region, gamma quantile). Columns: region, gamma, alpha, beta, sigma11, sigma12, sigma22, rho, zeta, eta, rsqr1, rsqr2. |
+| `{filename_base}__regional_parameters.csv` | One row per (region, gamma quantile). Columns: region, gamma, alpha, beta, sigma11, sigma12, sigma22, rho, zeta, eta, rsqr1, rsqr2{quantile_name}. |
 | `{filename_base}__global_results.json` | Globally-fitted gamma plus standard errors and 19 quantile values. |
 | `{filename_base}__metadata.json` | Run configuration and summary statistics. |
 | `{filename_base}__README.md` | This file. |
@@ -314,7 +341,7 @@ D(T, Y) = ({formula}) * Y^gamma
 | `zeta` | Slope on T, fitted without intercept, of the absolute residual, or of sqrt(residual squared + (sdev / Y^gamma) squared) where the input has `sdev`. | `{units}` per degree Celsius, divided by Y^gamma |
 | `eta` | Standard deviation of the same error around `zeta * T`. | `{units}`, divided by Y^gamma |
 | `rsqr1` | R-squared of the polynomial fit of this region. | dimensionless |
-| `rsqr2` | R-squared of the fit of `zeta`. | dimensionless |
+| `rsqr2` | R-squared of the fit of `zeta`. | dimensionless |{quantile_row}
 
 ## Estimation summary
 
@@ -360,7 +387,7 @@ def load_parameters(path: Union[str, Path]) -> pd.DataFrame:
         path: Path to parameter CSV
 
     Returns:
-        DataFrame with 12 columns
+        DataFrame with 12 columns, or 13 when the file has the quantile column
     """
     df = pd.read_csv(path)
 

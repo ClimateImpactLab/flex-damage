@@ -197,13 +197,17 @@ def collect_datasets(input_dir: Path) -> List[dict]:
     Collect all datasets from input directory.
 
     Returns list of dataset info with paths to CSV, global_results, metadata.
+    The layer of a dataset is read from its name, and its resolution from
+    the suffix of its subsector or, without a suffix, from its metadata.
     Raises ValueError if a dataset has no complete global results, if its CSV
-    does not have one row per region and gamma quantile, or if the datasets
-    were written by different versions of the package or have different
-    temperature reference periods.
+    does not have one row per region and gamma quantile, if its name and its
+    metadata describe different datasets, if two files are the same dataset
+    in the archive, or if the datasets were written by different versions of
+    the package, have different temperature reference periods, or differ in
+    having a layer or the quantile column.
     """
     datasets = []
-    seen = set()
+    seen = {}
 
     # Find all CSV files
     for csv_path in sorted(input_dir.glob("*.csv")):
@@ -218,10 +222,7 @@ def collect_datasets(input_dir: Path) -> List[dict]:
         #     for sectors with no MC dim (energy) and a noisy duplicate for
         #     sectors with MC (mortality / labor / agriculture). We ship the
         #     non-collapsed version as the country reference.
-        #   * `agriculture_value` (agval) is excluded per project decision.
         if subsector.endswith("_country_collapsed"):
-            continue
-        if sector == "agriculture_value" or sector.startswith("agval"):
             continue
 
         # Resolution is encoded in the subsector suffix. We split it out so
@@ -236,17 +237,17 @@ def collect_datasets(input_dir: Path) -> List[dict]:
             resolution = "ir"
             sub_clean = subsector
 
-        key = (sector, sub_clean, resolution)
-        if key in seen:
-            continue
-        seen.add(key)
-
         # Find associated files
         stem = csv_path.stem
+        layer = None
 
         # Try new format first
         if "__" in stem:
-            base = "__".join(stem.split("__")[:2])
+            parts = stem.split("__")
+            # A layer follows the subsector in the name
+            if len(parts) == 4 and parts[2] in ("physical", "valued"):
+                layer = parts[2]
+            base = "__".join(parts[:-1])
             global_path = input_dir / f"{base}__global_results.json"
             meta_path = input_dir / f"{base}__metadata.json"
         else:
@@ -257,6 +258,38 @@ def collect_datasets(input_dir: Path) -> List[dict]:
             if not meta_path.exists():
                 # Try with _physical suffix
                 meta_path = input_dir / f"{stem}_metadata.json"
+
+        # The metadata must describe the dataset its file is named after.
+        # Without a suffix in the subsector, it gives the resolution.
+        meta = read_json(meta_path) if meta_path.exists() else {}
+        described = meta.get("sector") if "__" in stem else None
+        if not isinstance(described, dict):
+            described = {}
+        differ = [
+            key for key, value in (("name", sector), ("subsector", subsector))
+            if described.get(key, value) != value
+        ]
+        if (described.get("layer") or None) != layer and described:
+            differ.append("layer")
+        given = described.get("resolution")
+        if given and sub_clean == subsector:
+            resolution = given
+        elif given and not resolution.startswith(given):
+            differ.append("resolution")
+        if differ:
+            raise ValueError(
+                f"{csv_path.name}: its name and its metadata differ in {', '.join(differ)}"
+            )
+
+        key = (sector, layer, sub_clean, resolution)
+        if key in seen:
+            # Another CSV of a dataset, or its file in the old format, is left out
+            if seen[key] == base or "__" not in stem:
+                continue
+            raise ValueError(
+                f"{csv_path.name} and {seen[key]} are the same dataset in the archive"
+            )
+        seen[key] = base
 
         # A dataset needs its own global results file, with gamma and its quantiles.
         # Files written by older versions have an empty list of quantiles.
@@ -272,7 +305,10 @@ def collect_datasets(input_dir: Path) -> List[dict]:
 
         # Count regions in the CSV itself, every region needs a row per quantile
         try:
-            params = pd.read_csv(csv_path, usecols=["region", "gamma"])
+            has_quantile = "quantile" in pd.read_csv(csv_path, nrows=0).columns
+            params = pd.read_csv(
+                csv_path, usecols=["region", "gamma"] + (["quantile"] if has_quantile else [])
+            )
         except ValueError as e:
             raise ValueError(f"{csv_path.name}: {e}") from e
         rows_per_region = params.groupby("region").size()
@@ -280,15 +316,19 @@ def collect_datasets(input_dir: Path) -> List[dict]:
         n_quantiles = len(gr["gamma_quantiles"])
         if not (rows_per_region == n_quantiles).all():
             raise ValueError(f"{csv_path.name} does not have {n_quantiles} rows for every region")
+        # With the quantile column, every region has every probability once
+        if has_quantile:
+            probabilities = params.groupby("region")["quantile"].nunique()
+            one_set = params["quantile"].nunique() == n_quantiles
+            if not (one_set and (probabilities == n_quantiles).all()):
+                raise ValueError(
+                    f"{csv_path.name} does not have {n_quantiles} quantiles for every region"
+                )
 
         # Version of the package that wrote this dataset, and its temperature reference period.
         # Files written before the period was recorded are relative to 1986 to 2005.
-        written_by = None
-        period = (1986, 2005)
-        if meta_path.exists():
-            meta = read_json(meta_path)
-            written_by = meta.get("flexdamage_version")
-            period = tuple(meta.get("data", {}).get("temperature_reference_period", period))
+        written_by = meta.get("flexdamage_version")
+        period = tuple(meta.get("data", {}).get("temperature_reference_period", (1986, 2005)))
 
         # Per-sub README sibling (e.g. mortality__allcause_country__README.md)
         readme_path = input_dir / f"{base}__README.md"
@@ -296,7 +336,12 @@ def collect_datasets(input_dir: Path) -> List[dict]:
         datasets.append({
             "sector": sector,
             "subsector": sub_clean,
+            "layer": layer,
             "resolution": resolution,
+            "units": described.get("units"),
+            "units_description": described.get("units_description"),
+            "constraints": meta.get("estimation", {}).get("constraints"),
+            "has_quantile": has_quantile,
             "csv_path": csv_path,
             "global_path": global_path,
             "meta_path": meta_path if meta_path.exists() else None,
@@ -319,7 +364,26 @@ def collect_datasets(input_dir: Path) -> List[dict]:
     if len(periods) > 1:
         raise ValueError(f"Datasets have different temperature reference periods: {periods}")
 
+    without = [d["csv_path"].name for d in datasets if d["layer"] is None]
+    if 0 < len(without) < len(datasets):
+        raise ValueError(
+            f"Some datasets have a layer and others have none: {', '.join(without)}"
+        )
+
+    without = [d["csv_path"].name for d in datasets if not d["has_quantile"]]
+    if 0 < len(without) < len(datasets):
+        raise ValueError(
+            "Some datasets have the quantile column and others do not: " + ", ".join(without)
+        )
+
     return datasets
+
+
+def dataset_dir(d: dict) -> str:
+    """Return the folder of a dataset in the archive, with its layer when it has one."""
+    if d.get("layer"):
+        return f"{d['sector']}/{d['layer']}/{d['resolution']}/{d['subsector']}"
+    return f"{d['sector']}/{d['resolution']}/{d['subsector']}"
 
 
 def reference_period(datasets: List[dict]) -> Tuple[int, int]:
@@ -332,6 +396,36 @@ def reference_period(datasets: List[dict]) -> Tuple[int, int]:
 def generate_readme(version: str, datasets: List[dict]) -> str:
     """Generate README.md content (pure ASCII only, no Unicode)."""
     period_start, period_end = reference_period(datasets)
+
+    # The layout and the columns are named as the datasets have them
+    organized = "spatial\nresolution"
+    tree = """    |-- agriculture/
+    |   |-- README.md
+    |   |-- ir/
+    |   |   |-- corn/
+    |   |   |   |-- regional_parameters.csv
+    |   |   |   |-- global_results.json
+    |   |   |   |-- metadata.json
+    |   |   |-- rice/
+    |   |       |-- ...
+    |   |-- country/
+    |       |-- corn/
+    |           |-- ..."""
+    if any(d.get("layer") for d in datasets):
+        organized = "layer (physical or valued) and spatial\nresolution"
+        tree = """    |-- <sector>/
+    |   |-- README.md
+    |   |-- <layer>/
+    |       |-- <resolution>/
+    |           |-- <subsector>/
+    |               |-- regional_parameters.csv
+    |               |-- global_results.json
+    |               |-- metadata.json"""
+    n_columns = 12
+    quantile_text = ""
+    if any(d.get("has_quantile") for d in datasets):
+        n_columns = 13
+        quantile_text = " quantile is the probability of the\ngamma quantile of the row."
 
     return f"""# Flexible Damage Function Parameters for Climate Impact Assessment
 
@@ -353,8 +447,7 @@ per region for uncertainty propagation.
 
 ## File Organization
 
-The archive contains sector-specific subdirectories organized by spatial
-resolution:
+The archive contains sector-specific subdirectories organized by {organized}:
 
     flexdamage-parameters-v{version}/
     |-- README.md
@@ -364,18 +457,7 @@ resolution:
     |   |-- impact_regions.shx
     |   |-- impact_regions.dbf
     |   |-- impact_regions.prj
-    |-- agriculture/
-    |   |-- README.md
-    |   |-- ir/
-    |   |   |-- corn/
-    |   |   |   |-- regional_parameters.csv
-    |   |   |   |-- global_results.json
-    |   |   |   |-- metadata.json
-    |   |   |-- rice/
-    |   |       |-- ...
-    |   |-- country/
-    |       |-- corn/
-    |           |-- ...
+{tree}
 
 ## Shapefile
 
@@ -388,7 +470,7 @@ column in the parameter CSV files. Load with geopandas:
 
 Each subsector directory contains three files:
 
-1. regional_parameters.csv: Regional polynomial coefficients with 12 columns
+1. regional_parameters.csv: Regional polynomial coefficients with {n_columns} columns
    and 19 rows per region (one per gamma quantile).
 
 2. global_results.json: Results from income elasticity estimation including
@@ -399,12 +481,12 @@ Each subsector directory contains three files:
 
 ## Variable Definitions
 
-Each row in the regional parameters file contains 12 fields: region identifies
+Each row in the regional parameters file contains {n_columns} fields: region identifies
 the location, gamma is the income elasticity quantile, alpha and beta are the
 linear and quadratic temperature coefficients. sigma11, sigma12, sigma22 form
 the variance-covariance matrix of (alpha, beta). rho is the correlation with
 global residuals. zeta and eta describe the temperature-dependent and residual
-error scales. rsqr1 and rsqr2 measure the polynomial and error model fit.
+error scales. rsqr1 and rsqr2 measure the polynomial and error model fit.{quantile_text}
 
 ## Downloading via the Zenodo API
 
@@ -445,6 +527,30 @@ CC-BY-4.0
 
 Climate Impact Lab: https://github.com/ClimateImpactLab/flex-damage
 """
+
+
+def constraint_text(constraints: Optional[list]) -> str:
+    """Return the constraints of a dataset as text, from its metadata."""
+    if constraints is None:
+        return "See metadata.json"
+    signs = {"max": "<=", "min": ">="}
+    parts = []
+    for c in constraints:
+        if c.get("type") in signs and c.get("value") is not None:
+            parts.append(f"{c.get('parameter')} {signs[c['type']]} {c['value']:g}")
+        else:
+            parts.append(f"{c.get('parameter')}: {c.get('type')}")
+    return ", ".join(parts) or "none"
+
+
+def shared_or_listed(sector_datasets: List[dict], texts: List[str], label: str = "") -> str:
+    """Return the text all datasets share, or one line per dataset where they differ."""
+    if len(set(texts)) == 1:
+        return f"{label} {texts[0]}" if label else texts[0]
+    listed = "\n".join(
+        f"- `{dataset_dir(d).split('/', 1)[1]}/`: {text}" for d, text in zip(sector_datasets, texts)
+    )
+    return f"{label}\n\n{listed}" if label else listed
 
 
 def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
@@ -498,13 +604,27 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
         },
     }
 
-    config = sector_configs.get(sector, {
-        "ir_units": "see metadata.json",
-        "country_units": "see metadata.json",
-        "outcome": "See metadata.json for sector-specific details",
-        "constraint": "See metadata.json",
-        "notes": [],
-    })
+    config = sector_configs.get(sector, {"notes": []})
+    units_line = f"**Units:** {config.get('units')}"
+
+    # The texts of a sector with layers, or of one not listed above, are those of its metadata
+    layered = any(d.get("layer") for d in sector_datasets)
+    if layered or sector not in sector_configs:
+        units_line = shared_or_listed(
+            sector_datasets,
+            [d.get("units") or "see metadata.json" for d in sector_datasets],
+            label="**Units:**",
+        )
+        config = {
+            "outcome": shared_or_listed(sector_datasets, [
+                d.get("units_description") or "See metadata.json for sector-specific details"
+                for d in sector_datasets
+            ]),
+            "constraint": shared_or_listed(
+                sector_datasets, [constraint_text(d.get("constraints")) for d in sector_datasets]
+            ),
+            "notes": config["notes"],
+        }
 
     # Subsector x Resolution table: every subsector once with both IR and
     # country numbers side by side so external users see the relationship at
@@ -516,6 +636,35 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
     notes_text = "\n".join(f"- {n}" for n in config["notes"]) or "- See per-(sub, resolution) metadata.json for run details"
     period_start, period_end = reference_period(sector_datasets)
     ex_sub = sorted(by_sub)[0]  # an arbitrary subsector for the usage example
+    ex_path = f"country/{ex_sub}"
+
+    n_columns = 13 if any(d.get("has_quantile") for d in sector_datasets) else 12
+    available = (
+        "Available at two spatial resolutions: impact region (`ir/`) and country (`country/`)."
+    )
+    layout = f"""  ir/<subsector>/
+    regional_parameters.csv   # {n_columns} columns, 19 rows per region
+    global_results.json       # gamma + SE + 19 quantiles + R^2
+    metadata.json             # run config + summary statistics
+  country/<subsector>/
+    regional_parameters.csv
+    global_results.json
+    metadata.json"""
+    if layered:
+        layers = sorted({d["layer"] for d in sector_datasets})
+        resolutions = sorted({d["resolution"] for d in sector_datasets})
+        available = (
+            "Layers: " + ", ".join(f"`{name}/`" for name in layers) + ". "
+            "Resolutions: " + ", ".join(f"`{name}/`" for name in resolutions) + "."
+        )
+        layout = f"""  <layer>/<resolution>/<subsector>/
+    regional_parameters.csv   # {n_columns} columns, 19 rows per region
+    global_results.json       # gamma + SE + 19 quantiles + R^2
+    metadata.json             # run config + summary statistics"""
+        # A country dataset for the usage example, the first by name
+        by_name = sorted(sector_datasets, key=lambda d: d["subsector"])
+        example = next((d for d in by_name if d["resolution"] == "country"), by_name[0])
+        ex_path = dataset_dir(example).split("/", 1)[1]
 
     return f"""# {sector.title()}: flexible damage function parameters
 
@@ -523,9 +672,9 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
 
 {config['outcome']}
 
-**Units:** {config['units']}
+{units_line}
 
-Available at two spatial resolutions: impact region (`ir/`) and country (`country/`).
+{available}
 
 ## Damage function
 
@@ -554,14 +703,7 @@ D(T, Y) = (alpha * T + beta * T^2) * Y^gamma
 
 ```
 {sector}/
-  ir/<subsector>/
-    regional_parameters.csv   # 12 columns, 19 rows per region
-    global_results.json       # gamma + SE + 19 quantiles + R^2
-    metadata.json             # run config + summary statistics
-  country/<subsector>/
-    regional_parameters.csv
-    global_results.json
-    metadata.json
+{layout}
 ```
 
 ## Usage example
@@ -578,7 +720,7 @@ def median_gamma_rows(df):
               .drop_duplicates(subset=["region"], keep="first")
               .drop(columns=["_dist"]))
 
-df = pd.read_csv("country/{ex_sub}/regional_parameters.csv")
+df = pd.read_csv("{ex_path}/regional_parameters.csv")
 df_med = median_gamma_rows(df)
 
 # Compute impact at T=3C, Y=$60,000 (2005 USD PPP), region BRA
@@ -613,8 +755,9 @@ def generate_manifest(version: str, datasets: List[dict], zip_contents: List[dic
         manifest["datasets"].append({
             "sector": d["sector"],
             "subsector": d["subsector"],
+            "layer": d.get("layer"),
             "resolution": d["resolution"],
-            "path": f"{d['sector']}/{d['resolution']}/{d['subsector']}/",
+            "path": f"{dataset_dir(d)}/",
             "gamma": d.get("gamma"),
             "gamma_se": d.get("gamma_se"),
             "r_squared": d.get("r_squared"),
@@ -660,8 +803,7 @@ def build_zip(
         for d in datasets:
             sector = d["sector"]
             subsector = d["subsector"]
-            resolution = d["resolution"]
-            dir_path = f"{base_dir}/{sector}/{resolution}/{subsector}"
+            dir_path = f"{base_dir}/{dataset_dir(d)}"
 
             # Add CSV
             if d["csv_path"]:
@@ -739,10 +881,11 @@ def build_zip(
         })
 
         # Create empty placeholder directories for future sectors. Skip
-        # `agriculture_value` (agval): it's explicitly excluded from this
-        # bundle so we don't want an empty folder advertising it either.
+        # `agriculture_value` (agval): no empty folder is made for it. With
+        # layers the resolution is one level further down, so none is made.
+        layered = any(d.get("layer") for d in datasets)
         for sector, config in SECTORS.items():
-            if sector == "agriculture_value" or sector.startswith("agval"):
+            if layered or sector == "agriculture_value" or sector.startswith("agval"):
                 continue
             for res in config["resolutions"]:
                 placeholder_path = f"{base_dir}/{sector}/{res}/.gitkeep"

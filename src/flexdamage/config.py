@@ -32,6 +32,10 @@ class SectorSettings(BaseModel):
 
     name: str = Field(..., description="Sector name: agriculture, mortality, energy, labor")
     subsector: str = Field(..., description="Subsector: corn, heat, total, high_risk, etc.")
+    layer: Optional[Literal["physical", "valued"]] = Field(
+        None,
+        description="Result layer: physical or valued. Named in the result files when set.",
+    )
     units: str = Field(
         "physical",
         description="Output units (e.g. 'physical', 'monetary', 'portion', 'deaths per 100k')",
@@ -310,6 +314,10 @@ class OutputSettings(BaseModel):
 
     results_dir: str = Field(..., description="Directory for results output")
     parameters_dir: str = Field(..., description="Directory for parameter CSV files")
+    quantile_column: bool = Field(
+        False,
+        description="Write the probability of the gamma quantile of each row as a 13th column",
+    )
 
 
 # =============================================================================
@@ -359,7 +367,7 @@ class RunConfig(BaseModel):
         """
         Generate standardized output filename prefix.
 
-        Format: {sector}__{subsector}
+        Format: {sector}__{subsector}, or {sector}__{subsector}__{layer} when the layer is set
         Double underscore separates levels for Zenodo flat namespace.
 
         Examples:
@@ -367,8 +375,12 @@ class RunConfig(BaseModel):
             agriculture__wheat_spring
             mortality__heat
             energy__total
+            mortality__allcause__valued
         """
-        return f"{self.sector.name}__{self.sector.subsector}"
+        base = f"{self.sector.name}__{self.sector.subsector}"
+        if self.sector.layer is not None:
+            base = f"{base}__{self.sector.layer}"
+        return base
 
 
 # =============================================================================

@@ -63,6 +63,24 @@ def set_reference_period(folder, name, period):
     path.write_text(json.dumps(metadata))
 
 
+def describe_dataset(folder, dataset, sector, constraints=None):
+    """Set the sector block, and the constraints, in the metadata file of a dataset."""
+    path = folder / f"{dataset}__metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["sector"] = sector
+    if constraints is not None:
+        metadata["estimation"] = {"constraints": constraints}
+    path.write_text(json.dumps(metadata))
+
+
+def add_quantile_column(folder, name, probabilities=(0.25, 0.5, 0.75, 0.25, 0.5, 0.75)):
+    """Add the quantile column to the parameters file of a dataset, three rows per region."""
+    path = folder / f"{name}__regional_parameters.csv"
+    df = pd.read_csv(path)
+    df["quantile"] = list(probabilities)
+    df.to_csv(path, index=False)
+
+
 def edit_global_results(folder, name, **changes):
     """Change keys of the global results file of a dataset."""
     path = folder / f"{name}__global_results.json"
@@ -218,3 +236,253 @@ class TestArchive:
 
         with pytest.raises(ValueError, match="different temperature reference periods"):
             uploader.collect_datasets(temp_dir)
+
+    def test_layer_is_a_level_of_the_archive(self, uploader, temp_dir):
+        """Test that datasets with a layer go under sector, layer, resolution and subsector."""
+        results_dir = temp_dir / "results"
+        results_dir.mkdir()
+        for subsector, layer in [
+            ("allcause", "physical"), ("allcause", "valued"), ("allcause_country", "valued")
+        ]:
+            name = f"mortality__{subsector}__{layer}"
+            write_dataset(results_dir, name)
+            sector = {"name": "mortality", "subsector": subsector, "layer": layer}
+            describe_dataset(results_dir, name, sector)
+
+        datasets = uploader.collect_datasets(results_dir)
+        zip_path, _, manifest_json = uploader.build_zip(results_dir, "0.0.0", temp_dir, datasets)
+        entries = json.loads(manifest_json)["datasets"]
+
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+        paths = [
+            "mortality/physical/ir/allcause/",
+            "mortality/valued/country/allcause/",
+            "mortality/valued/ir/allcause/",
+        ]
+        assert sorted(entry["path"] for entry in entries) == paths
+        assert sorted(entry["layer"] for entry in entries) == ["physical", "valued", "valued"]
+        for path in paths:
+            assert f"flexdamage-parameters-v0.0.0/{path}regional_parameters.csv" in names
+        assert not [name for name in names if name.endswith(".gitkeep")]
+        assert "|-- <layer>/" in uploader.generate_readme("0.0.0", datasets)
+        assert "<layer>/<resolution>/<subsector>/" in uploader.generate_sector_readme(
+            "mortality", datasets
+        )
+
+    def test_folder_without_layers_keeps_its_paths(self, uploader, temp_dir):
+        """Test that datasets written without a layer are laid out as in 1.3.1."""
+        results_dir = temp_dir / "results"
+        results_dir.mkdir()
+        write_dataset(results_dir, "mortality__allcause")
+        write_dataset(results_dir, "mortality__allcause_country")
+        describe_dataset(
+            results_dir, "mortality__allcause_country",
+            {"name": "mortality", "subsector": "allcause_country", "resolution": "country"},
+        )
+
+        datasets = uploader.collect_datasets(results_dir)
+        zip_path, _, manifest_json = uploader.build_zip(results_dir, "0.0.0", temp_dir, datasets)
+        entries = json.loads(manifest_json)["datasets"]
+        readme = uploader.generate_readme("0.0.0", datasets)
+        sector_readme = uploader.generate_sector_readme("mortality", datasets)
+
+        with zipfile.ZipFile(zip_path) as zf:
+            names = sorted(zf.namelist())
+        base = "flexdamage-parameters-v0.0.0"
+        files = ["global_results.json", "metadata.json", "regional_parameters.csv"]
+        assert names == [
+            f"{base}/README.md",
+            f"{base}/agriculture/ir/.gitkeep",
+            f"{base}/energy/ir/.gitkeep",
+            f"{base}/labor/ir/.gitkeep",
+            f"{base}/manifest.json",
+            f"{base}/mortality/README.md",
+            *[f"{base}/mortality/country/allcause/{name}" for name in files],
+            *[f"{base}/mortality/ir/allcause/{name}" for name in files],
+        ]
+        assert [entry["path"] for entry in entries] == [
+            "mortality/ir/allcause/",
+            "mortality/country/allcause/",
+        ]
+        assert [entry["layer"] for entry in entries] == [None, None]
+        assert "|-- agriculture/" in readme
+        assert "with 12 columns" in readme
+        assert "**Units:** deaths per 100,000 person-years" in sector_readme
+        assert "- Positive values = excess deaths attributable to climate change" in sector_readme
+        assert 'pd.read_csv("country/allcause/regional_parameters.csv")' in sector_readme
+
+    def test_sector_texts_come_from_the_metadata(self, uploader, temp_dir):
+        """Test that a sector the script does not list builds with the texts of its metadata."""
+        results_dir = temp_dir / "results"
+        results_dir.mkdir()
+        write_dataset(results_dir, "coastal__total__valued")
+        sector = {
+            "name": "coastal",
+            "subsector": "total",
+            "layer": "valued",
+            "units": "2019 USD per person",
+            "units_description": "Change in coastal damages",
+        }
+        constraints = [{"parameter": "beta", "type": "min", "value": 0.0}]
+        describe_dataset(results_dir, "coastal__total__valued", sector, constraints)
+
+        datasets = uploader.collect_datasets(results_dir)
+        sector_readme = uploader.generate_sector_readme("coastal", datasets)
+        zip_path, _, _ = uploader.build_zip(results_dir, "0.0.0", temp_dir, datasets)
+
+        assert "Change in coastal damages\n\n**Units:** 2019 USD per person" in sector_readme
+        assert "## Constraint\n\nbeta >= 0\n" in sector_readme
+        assert 'pd.read_csv("valued/ir/total/regional_parameters.csv")' in sector_readme
+        with zipfile.ZipFile(zip_path) as zf:
+            assert "flexdamage-parameters-v0.0.0/coastal/README.md" in zf.namelist()
+
+    def test_sector_texts_that_differ_are_listed_by_dataset(self, uploader, temp_dir):
+        """Test that the sector README names the unit of each dataset where the units differ."""
+        units = {"physical": "deaths per person", "valued": "2019 USD per person"}
+        for layer, unit in units.items():
+            write_dataset(temp_dir, f"mortality__allcause__{layer}")
+            sector = {"name": "mortality", "subsector": "allcause", "layer": layer, "units": unit}
+            describe_dataset(temp_dir, f"mortality__allcause__{layer}", sector)
+
+        datasets = uploader.collect_datasets(temp_dir)
+        sector_readme = uploader.generate_sector_readme("mortality", datasets)
+
+        assert (
+            "**Units:**\n\n"
+            "- `physical/ir/allcause/`: deaths per person\n"
+            "- `valued/ir/allcause/`: 2019 USD per person\n"
+        ) in sector_readme
+        assert "Layers: `physical/`, `valued/`. Resolutions: `ir/`." in sector_readme
+        assert "- Positive values = excess deaths attributable to climate change" in sector_readme
+
+    def test_agriculture_value_is_in_the_archive(self, uploader, temp_dir):
+        """Test that a dataset of agriculture valued is collected like any other."""
+        write_dataset(temp_dir, "agriculture_value__combined_main_spec")
+
+        datasets = uploader.collect_datasets(temp_dir)
+
+        assert [d["sector"] for d in datasets] == ["agriculture_value"]
+
+    def test_datasets_with_and_without_layer_are_refused(self, uploader, temp_dir):
+        """Test that a dataset with a layer beside one without stops the build."""
+        write_dataset(temp_dir, "mortality__allcause")
+        write_dataset(temp_dir, "mortality__allcause__valued")
+        describe_dataset(
+            temp_dir, "mortality__allcause__valued",
+            {"name": "mortality", "subsector": "allcause", "layer": "valued"},
+        )
+
+        message = "have a layer and others have none: mortality__allcause__regional_parameters.csv"
+        with pytest.raises(ValueError, match=message):
+            uploader.collect_datasets(temp_dir)
+
+    def test_quantile_column_is_named_in_the_texts(self, uploader, temp_dir):
+        """Test that datasets with the quantile column are described with 13 columns."""
+        write_dataset(temp_dir, "mortality__allcause")
+        add_quantile_column(temp_dir, "mortality__allcause")
+
+        datasets = uploader.collect_datasets(temp_dir)
+        readme = uploader.generate_readme("0.0.0", datasets)
+
+        assert datasets[0]["n_quantiles"] == 3
+        assert "with 13 columns" in readme
+        assert "quantile is the probability of the\ngamma quantile of the row." in readme
+        assert "# 13 columns" in uploader.generate_sector_readme("mortality", datasets)
+
+    @pytest.mark.parametrize(
+        "probabilities", [(0.25, 0.5, 0.5, 0.25, 0.5, 0.75), (0.1, 0.2, 0.3, 0.6, 0.7, 0.8)]
+    )
+    def test_quantile_column_with_a_missing_probability_is_refused(
+        self, uploader, temp_dir, probabilities
+    ):
+        """Test that a region without a row for every probability stops the build."""
+        write_dataset(temp_dir, "mortality__allcause")
+        add_quantile_column(temp_dir, "mortality__allcause", probabilities)
+
+        with pytest.raises(ValueError, match="does not have 3 quantiles for every region"):
+            uploader.collect_datasets(temp_dir)
+
+    def test_datasets_with_and_without_quantile_column_are_refused(self, uploader, temp_dir):
+        """Test that a dataset with the quantile column beside one without stops the build."""
+        write_dataset(temp_dir, "mortality__allcause")
+        write_dataset(temp_dir, "mortality__allcause_country")
+        add_quantile_column(temp_dir, "mortality__allcause_country")
+
+        message = "others do not: mortality__allcause__regional_parameters.csv"
+        with pytest.raises(ValueError, match=message):
+            uploader.collect_datasets(temp_dir)
+
+    def test_layer_is_read_from_the_file_name(self, uploader, temp_dir):
+        """Test that datasets whose metadata has no sector block keep the layer of their name."""
+        write_dataset(temp_dir, "mortality__allcause__physical")
+        write_dataset(temp_dir, "mortality__allcause__valued")
+
+        datasets = uploader.collect_datasets(temp_dir)
+
+        assert [d["layer"] for d in datasets] == ["physical", "valued"]
+        assert [uploader.dataset_dir(d) for d in datasets] == [
+            "mortality/physical/ir/allcause",
+            "mortality/valued/ir/allcause",
+        ]
+
+    def test_resolution_is_read_from_the_metadata(self, uploader, temp_dir):
+        """Test that a subsector without a suffix takes the resolution of its metadata."""
+        write_dataset(temp_dir, "labor__combined__physical")
+        sector = {
+            "name": "labor", "subsector": "combined", "layer": "physical", "resolution": "country"
+        }
+        describe_dataset(temp_dir, "labor__combined__physical", sector)
+
+        datasets = uploader.collect_datasets(temp_dir)
+
+        assert uploader.dataset_dir(datasets[0]) == "labor/physical/country/combined"
+
+    @pytest.mark.parametrize(
+        "sector, differ",
+        [
+            ({"name": "energy", "subsector": "total"}, "subsector"),
+            ({"name": "power", "subsector": "total_country"}, "name"),
+            ({"name": "energy", "subsector": "total_country", "layer": "valued"}, "layer"),
+            ({"name": "energy", "subsector": "total_country", "resolution": "ir"}, "resolution"),
+        ],
+    )
+    def test_metadata_of_another_dataset_is_refused(self, uploader, temp_dir, sector, differ):
+        """Test that a dataset whose name and metadata disagree stops the build."""
+        write_dataset(temp_dir, "energy__total_country")
+        describe_dataset(temp_dir, "energy__total_country", sector)
+
+        message = f"energy__total_country__regional_parameters.csv: .* differ in {differ}"
+        with pytest.raises(ValueError, match=message):
+            uploader.collect_datasets(temp_dir)
+
+    def test_two_files_of_one_archive_folder_are_refused(self, uploader, temp_dir):
+        """Test that two datasets that would share a folder of the archive stop the build."""
+        write_dataset(temp_dir, "labor__combined")
+        write_dataset(temp_dir, "labor__combined_country")
+        describe_dataset(
+            temp_dir, "labor__combined",
+            {"name": "labor", "subsector": "combined", "resolution": "country"},
+        )
+
+        with pytest.raises(ValueError, match="are the same dataset in the archive"):
+            uploader.collect_datasets(temp_dir)
+
+    @pytest.mark.parametrize(
+        "constraints, text",
+        [
+            (None, "See metadata.json"),
+            ([], "none"),
+            ([{"parameter": "beta", "type": "max", "value": 0.0}], "beta <= 0"),
+            (
+                [
+                    {"parameter": "alpha", "type": "min", "value": -1.5},
+                    {"parameter": "beta", "type": "bounds", "value": None},
+                ],
+                "alpha >= -1.5, beta: bounds",
+            ),
+        ],
+    )
+    def test_constraints_are_written_as_text(self, uploader, constraints, text):
+        """Test that the constraints of the metadata are written as text."""
+        assert uploader.constraint_text(constraints) == text
