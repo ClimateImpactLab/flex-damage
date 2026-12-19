@@ -142,6 +142,12 @@ def export_parameters(
         on_constraint = regional_results["constrained"].astype(bool)
         n_constrained_rows = int(on_constraint.sum())
         n_constrained_regions = int(regional_results.loc[on_constraint, "region"].nunique())
+
+    # Regions whose residuals do not vary, where the error step marked them
+    n_no_variation_regions = None
+    if "no_variation" in regional_results.columns:
+        flat = regional_results["no_variation"].fillna(False).astype(bool)
+        n_no_variation_regions = int(regional_results.loc[flat, "region"].nunique())
     n_rows = len(df)
 
     logger.info(f"Exported {n_rows} rows ({n_regions} regions × {n_quantiles} quantiles) to {csv_path}")
@@ -224,6 +230,7 @@ def export_parameters(
             "n_rows": n_rows,
             "n_constrained_rows": n_constrained_rows,
             "n_constrained_regions": n_constrained_regions,
+            "n_no_variation_regions": n_no_variation_regions,
         },
         "summary_statistics": _compute_summary_stats(df),
     }

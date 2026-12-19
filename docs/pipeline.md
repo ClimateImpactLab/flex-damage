@@ -92,7 +92,10 @@ The metadata counts the rows and the regions that sit on a constraint
 
 ### 4. Error terms
 
-$\rho$, $\zeta$, $\eta$ computed in a single SQL pass.
+$\rho$, $\zeta$, $\eta$ computed in a single SQL pass. A region whose outcome
+has no variation, such as a crop that is not grown there, has residuals with
+no correlation to the global ones. Its $\rho$ is 0, and the metadata counts
+such regions (`n_no_variation_regions`).
 
 ### 5. Export
 
