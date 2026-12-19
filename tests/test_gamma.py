@@ -2,10 +2,6 @@
 Tests for gamma estimation.
 """
 
-import sys
-from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-
 import duckdb
 import numpy as np
 import pytest
@@ -101,8 +97,8 @@ class TestGammaEstimation:
             load_standardized(con, std_path)
             result = estimate_gamma(con, config)
 
-            # HC0 SE should always be present
-            assert result["gamma_se_hc0"] > 0
+            # HC1 SE should always be present
+            assert result["gamma_se_hc1"] > 0
 
             # Clustered SE should be present when enabled
             if config.estimation.gamma.cluster_se:

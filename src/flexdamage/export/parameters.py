@@ -29,6 +29,7 @@ from typing import Dict, Optional, Union
 
 import pandas as pd
 
+from .. import __version__
 from ..config import RunConfig
 
 logger = logging.getLogger(__name__)
@@ -103,11 +104,9 @@ def export_parameters(
     # Ensure all required columns exist
     df = regional_results.copy()
 
-    for col in PARAMETER_COLUMNS:
-        if col not in df.columns:
-            if col == "gamma":
-                logger.warning(f"Missing column '{col}', filling with 0.0")
-            df[col] = 0.0
+    missing = [col for col in PARAMETER_COLUMNS if col not in df.columns]
+    if missing:
+        raise ValueError(f"Regional results are missing columns: {missing}")
 
     # Select and order columns
     df = df[PARAMETER_COLUMNS]
@@ -141,19 +140,39 @@ def export_parameters(
 
     # Prepare metadata
     metadata = {
-        "flexdamage_version": "1.0.0",
+        "flexdamage_version": __version__,
         "generated_at": datetime.utcnow().isoformat() + "Z",
         "run": {
             "name": config.run.name,
             "description": config.run.description,
         },
         "sector": config.sector.model_dump(exclude_none=True),
+        "data": {
+            "source": config.data.source,
+            "columns": {
+                "y": config.data.columns.y,
+                "temperature": config.data.columns.temperature,
+                "income": config.data.columns.income,
+                "weight": config.data.columns.weight,
+                "scenario_columns": config.data.columns.scenario_columns,
+            },
+            "income_is_log": config.data.income_is_log,
+            # Only where the config sets it, as the pipeline does not read collapse_mc
+            "collapse_mc": (
+                config.data.collapse_mc if "collapse_mc" in config.data.model_fields_set else None
+            ),
+            "temperature_reference_period": list(config.data.temperature_reference_period),
+        },
         "estimation": {
             "formula": config.estimation.formula,
             "gamma_method": config.estimation.gamma.method,
             "temperature_bins": config.estimation.gamma.temperature_bins,
             "n_quantiles": config.estimation.gamma.n_quantiles,
             "min_observations": config.estimation.regional.min_observations,
+            "trim_percentile": config.estimation.gamma.trim_percentile,
+            "include_sign_in_fe": config.estimation.gamma.include_sign_in_fe,
+            "gamma_backend": global_results.get("backend"),
+            "ridge_lambda": config.estimation.regional.ridge_lambda,
             "constraints": [
                 {"parameter": c.parameter, "type": c.type, "value": c.value}
                 for c in config.estimation.constraints
@@ -191,6 +210,7 @@ def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> 
     so an external user opening the parameter bundle has full context without
     having to read the codebase."""
     sec = metadata.get("sector", {})
+    data = metadata.get("data", {})
     est = metadata.get("estimation", {})
     out = metadata.get("output_stats", {})
     name = sec.get("name", "?")
@@ -198,6 +218,7 @@ def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> 
     resolution = sec.get("resolution", "ir")
     units = sec.get("units", "(missing, please file an issue)")
     units_desc = sec.get("units_description", "(missing, please file an issue)")
+    period_start, period_end = data.get("temperature_reference_period", (1986, 2005))
     formula = est.get("formula", "alpha * T + beta * T**2")
     constraints = est.get("constraints", [])
     n_reg = out.get("n_regions", "?")
@@ -223,7 +244,7 @@ D(T, Y) = ({formula}) * Y^gamma
 ```
 
 - **D**: outcome (units below).
-- **T**: global mean temperature anomaly in degrees Celsius, relative to the 1986 to 2005 climatology.
+- **T**: global mean temperature anomaly in degrees Celsius, relative to the {period_start} to {period_end} climatology.
 - **Y**: GDP per capita, **2005 USD PPP**.
 - **alpha**, **beta**: region-specific coefficients in this CSV.
 - **gamma**: globally-fitted income elasticity (single value for this run, see `__global_results.json`).
@@ -248,12 +269,14 @@ D(T, Y) = ({formula}) * Y^gamma
 |--------|---------|-------|
 | `region` | Hierarchical region code (resolution: {resolution}). | n/a |
 | `gamma` | Income-elasticity quantile assigned to this row. | dimensionless |
-| `alpha` | Linear-in-T coefficient. | `{units}` per °C |
-| `beta` | Quadratic-in-T coefficient. | `{units}` per °C² |
-| `sigma11`, `sigma12`, `sigma22` | Covariance of (alpha, beta). | (alpha, beta) units squared |
-| `rho` | Correlation of (alpha, beta). | dimensionless |
-| `zeta`, `eta` | Standard errors of alpha, beta. | (alpha, beta) units |
-| `rsqr1`, `rsqr2` | R² of polynomial fit (raw, scenario-weighted). | dimensionless |
+| `alpha` | Linear-in-T coefficient. | `{units}` per degree Celsius, divided by Y^gamma |
+| `beta` | Quadratic-in-T coefficient. | `{units}` per degree Celsius squared, divided by Y^gamma |
+| `sigma11`, `sigma12`, `sigma22` | Variance of alpha, covariance of alpha and beta, variance of beta. | (alpha, beta) units squared |
+| `rho` | Correlation between the residuals of this region and the global residuals. | dimensionless |
+| `zeta` | Slope on T, fitted without intercept, of the absolute residual, or of sqrt(residual squared + (sdev / Y^gamma) squared) where the input has `sdev`. | `{units}` per degree Celsius, divided by Y^gamma |
+| `eta` | Standard deviation of the same error around `zeta * T`. | `{units}`, divided by Y^gamma |
+| `rsqr1` | R-squared of the polynomial fit of this region. | dimensionless |
+| `rsqr2` | R-squared of the fit of `zeta`. | dimensionless |
 
 ## Estimation summary
 

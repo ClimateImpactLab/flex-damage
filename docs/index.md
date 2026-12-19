@@ -13,8 +13,10 @@ The estimated damage function is:
 $$D_{it} = (\alpha_i T_t + \beta_i T_t^2) \cdot Y_{it}^{\gamma}$$
 
 where $D_{it}$ is the impact for region $i$ at time $t$, $T_t$ is
-the global mean temperature anomaly relative to the 1986 to 2005 climatology, $Y_{it}$ is
-GDP per capita, and $\gamma$ is the income elasticity.
+the global mean temperature anomaly relative to the climatology of the
+reference period, $Y_{it}$ is GDP per capita, and $\gamma$ is the income
+elasticity. The reference period is 1986 to 2005 by default and is set in the
+config to match the input (`data.temperature_reference_period`).
 
 The full projection equation with uncertainty is:
 
