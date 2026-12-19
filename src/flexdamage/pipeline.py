@@ -235,6 +235,9 @@ class FlexDamagePipeline:
                 summary["timings"]["regional"] = time.perf_counter() - start
 
             # Combine results
+            empty = [i + 1 for i, regional in enumerate(all_regional) if regional.empty]
+            if empty:
+                raise RuntimeError(f"No regional results for gamma quantiles {empty}")
             regional_results = pd.concat(all_regional, ignore_index=True)
             summary["n_parameter_rows"] = len(regional_results)
 
@@ -336,9 +339,10 @@ class FlexDamagePipeline:
                     results[idx] = result
                     logger.debug(f"Completed quantile {idx+1}/{len(gamma_quantiles)}")
                 except Exception as e:
-                    logger.error(f"Worker failed for quantile {idx}: {e}")
-                    # Return empty DataFrame for failed quantile
-                    results[idx] = pd.DataFrame()
+                    logger.error(f"Worker failed for quantile {idx + 1}: {e}")
+                    for pending in futures:
+                        pending.cancel()
+                    raise
 
         return results
 

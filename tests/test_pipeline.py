@@ -2,13 +2,15 @@
 Tests for full pipeline integration.
 """
 
+import json
 from pathlib import Path
 
+import duckdb
 import pandas as pd
 import pytest
 
-from flexdamage import FlexDamagePipeline
-from flexdamage.export.parameters import PARAMETER_COLUMNS
+from flexdamage import FlexDamagePipeline, load_config
+from flexdamage.export.parameters import PARAMETER_COLUMNS, export_parameters
 
 from conftest import TRUE_GAMMA
 
@@ -110,3 +112,57 @@ class TestPipeline:
         summary = pipeline.run()
 
         assert summary["status"] == "success"
+
+    def test_pipeline_metadata_has_package_version(self, test_config_path, temp_dir, monkeypatch):
+        """Test that the metadata records the version of the package."""
+        monkeypatch.setattr("flexdamage.export.parameters.__version__", "9.9.9")
+        pipeline = FlexDamagePipeline(test_config_path)
+        summary = pipeline.run()
+
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+
+        assert metadata["flexdamage_version"] == "9.9.9"
+
+    def test_pipeline_readme_describes_error_terms(self, test_config_path, temp_dir):
+        """Test that the README describes rho, zeta and eta as error terms."""
+        pipeline = FlexDamagePipeline(test_config_path)
+        pipeline.run()
+
+        readme = (temp_dir / "test__synthetic__README.md").read_text()
+        rows = {
+            line.split("|")[1].strip(): line
+            for line in readme.splitlines()
+            if line.startswith("| `")
+        }
+
+        assert "residual" in rows["`rho`"]
+        assert "residual" in rows["`zeta`"]
+        assert "zeta * T" in rows["`eta`"]
+
+    def test_pipeline_stops_when_a_quantile_has_no_results(self, test_config_path, temp_dir):
+        """Test that the pipeline stops when a gamma quantile has no regional results."""
+        pipeline = FlexDamagePipeline(test_config_path)
+        pipeline.config.estimation.regional.min_observations = 10**6
+
+        with pytest.raises(RuntimeError, match="No regional results"):
+            pipeline.run()
+
+    def test_pipeline_stops_when_a_quantile_fails(self, test_config_path, temp_dir):
+        """Test that a quantile that fails stops the run instead of being left out."""
+        pipeline = FlexDamagePipeline(test_config_path)
+        # The workers cannot read a parquet that does not exist
+        pipeline.std_parquet = str(temp_dir / "missing.parquet")
+
+        with pytest.raises(duckdb.Error):
+            pipeline._run_parallel([0.1, 0.2], 2, 1, 1.0)
+
+    def test_export_stops_on_missing_column(self, test_config_path, temp_dir):
+        """Test that the export stops when a parameter column is missing."""
+        config = load_config(test_config_path)
+        regional = pd.DataFrame({"region": ["REG_A"], "gamma": [0.3]})
+        global_results = {"gamma": 0.3, "gamma_se": 0.01, "r_squared": 0.9}
+
+        with pytest.raises(ValueError, match="missing columns"):
+            export_parameters(regional, global_results, config)
+
+        assert not (temp_dir / "test__synthetic__regional_parameters.csv").exists()
