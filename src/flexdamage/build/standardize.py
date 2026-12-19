@@ -1,5 +1,5 @@
 """
-Data standardization: Any source to fixed 9-column parquet.
+Data standardization: Any source to fixed 11-column parquet.
 
 After standardize(), all downstream estimation code sees the same
 columns regardless of input format or schema.
@@ -14,6 +14,8 @@ Standard columns (always present):
     sdev       : DOUBLE    MC std dev (may be NULL)
     scenario   : VARCHAR   scenario identifier (may be NULL)
     y_sign     : INTEGER   sign of raw y (+1 or -1) for FE groups
+    cluster    : VARCHAR   cluster of the gamma standard error (may be NULL)
+    T_comparison : DOUBLE  temperature anomaly on another reference period (may be NULL)
 
 No estimation code needs to check for conditional columns.
 """
@@ -148,6 +150,18 @@ def standardize(
         else:
             sdev_expr = "CAST(NULL AS DOUBLE)"
 
+        # Cluster expression: source column or NULL
+        if cols.cluster:
+            cluster_expr = f'CAST("{cols.cluster}" AS VARCHAR)'
+        else:
+            cluster_expr = "CAST(NULL AS VARCHAR)"
+
+        # Comparison temperature expression: source column or NULL
+        if cols.comparison_temperature:
+            comparison_expr = f'CAST("{cols.comparison_temperature}" AS DOUBLE)'
+        else:
+            comparison_expr = "CAST(NULL AS DOUBLE)"
+
         # Step 3: Build validation WHERE clause
         # Filter out NULL and invalid values
         where_conditions = [
@@ -177,7 +191,9 @@ def standardize(
                     CASE
                         WHEN "{cols.y}" >= 0 THEN 1
                         ELSE -1
-                    END AS y_sign
+                    END AS y_sign,
+                    {cluster_expr} AS cluster,
+                    {comparison_expr} AS T_comparison
                 FROM source
                 WHERE {where_clause}
                   AND ISFINITE(CAST("{cols.y}" AS DOUBLE))
@@ -231,7 +247,7 @@ def load_standardized(con: duckdb.DuckDBPyConnection, parquet_path: str) -> None
     Load standardized parquet into DuckDB as 'standardized' view.
 
     This view has EXACTLY these columns:
-    region, year, y, T, log_income, w, sdev, scenario, y_sign
+    region, year, y, T, log_income, w, sdev, scenario, y_sign, cluster, T_comparison
 
     Args:
         con: DuckDB connection

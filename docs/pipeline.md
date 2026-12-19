@@ -10,7 +10,7 @@ python scripts/run.py configs/agriculture/corn.yaml
 
 ### 1. Standardize
 
-Reads the source data (zarr, parquet, CSV) and produces a 9-column
+Reads the source data (zarr, parquet, CSV) and produces an 11-column
 parquet with fixed schema. Column mappings are defined in the YAML:
 
 ```yaml

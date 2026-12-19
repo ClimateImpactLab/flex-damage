@@ -185,15 +185,23 @@ class TestPipeline:
                 "income": "gdppc",
                 "weight": "pop",
                 "scenario_columns": ["rcp", "ssp"],
+                "cluster": None,
+                "comparison_temperature": None,
             },
             "income_is_log": False,
             "collapse_mc": None,
             "temperature_reference_period": [1986, 2005],
+            "comparison_temperature_reference_period": None,
         }
         assert metadata["estimation"]["trim_percentile"] == 0.0
         assert metadata["estimation"]["include_sign_in_fe"] is False
         assert metadata["estimation"]["gamma_backend"] == "pyfixest"
         assert metadata["estimation"]["ridge_lambda"] == 1e-6
+        assert metadata["estimation"]["gamma_dependent"] == "levels"
+        assert metadata["estimation"]["gamma_fixed"] is None
+        assert metadata["estimation"]["gamma_cluster"] == "fe_group + year"
+        assert metadata["estimation"]["gamma_n_zero_dropped"] == 0
+        assert 0 < metadata["estimation"]["gamma_negative_weight_share"] < 1
 
     @pytest.mark.parametrize("collapse_mc", [True, False])
     def test_pipeline_metadata_records_collapse_mc(self, test_config, temp_dir, collapse_mc):
@@ -247,3 +255,72 @@ class TestPipeline:
 
         assert f"relative to the {text} climatology" in readme
         assert metadata["data"]["temperature_reference_period"] == (period or [1986, 2005])
+
+    def test_pipeline_with_fixed_gamma(self, test_config, temp_dir):
+        """Test that a fixed gamma is the gamma of every row and the fitted one is reported."""
+        test_config["estimation"]["gamma"]["fixed"] = 0.5
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+
+        df = pd.read_csv(summary["output_csv"])
+        global_results = json.loads(Path(summary["output_global_json"]).read_text())
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+        readme = (temp_dir / "test__synthetic__README.md").read_text()
+
+        assert (df["gamma"] == 0.5).all()
+        assert (df.groupby("region").size() == summary["n_quantiles"]).all()
+        assert global_results["gamma"] == 0.5
+        assert global_results["gamma_se"] == 0.0
+        assert global_results["gamma_fitted"]["gamma"] != 0.5
+        assert metadata["estimation"]["gamma_fixed"] == 0.5
+        assert "fixed by the config" in readme
+
+    def test_pipeline_global_results_keys(self, test_config, synthetic_data, temp_dir):
+        """Test that the global results gain keys only when an option of the gamma step is set."""
+        default_keys = [
+            "gamma", "gamma_se", "gamma_se_iid", "gamma_se_hc1", "gamma_se_clustered",
+            "r_squared", "n_obs", "n_fe_groups", "gamma_quantiles",
+        ]
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+
+        assert list(json.loads(Path(summary["output_global_json"]).read_text())) == default_keys
+
+        synthetic_data["temperature_other"] = synthetic_data["temperature_anomaly"] - 0.25
+        synthetic_data.to_csv(test_config["data"]["source"], index=False)
+        test_config["data"]["columns"]["comparison_temperature"] = "temperature_other"
+        test_config["data"]["comparison_temperature_reference_period"] = [1986, 2005]
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+        global_results = json.loads(Path(summary["output_global_json"]).read_text())
+
+        assert list(global_results) == default_keys + ["gamma_comparison"]
+        assert global_results["gamma_comparison"]["temperature_reference_period"] == [1986, 2005]
+
+    def test_config_refuses_comparison_temperature_without_period(self, test_config, temp_dir):
+        """Test that a comparison temperature column needs its reference period."""
+        test_config["data"]["columns"]["comparison_temperature"] = "temperature_anomaly"
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+
+        with pytest.raises(ValueError, match="go together"):
+            load_config(config_path)
+
+        del test_config["data"]["columns"]["comparison_temperature"]
+        test_config["data"]["comparison_temperature_reference_period"] = [1986, 2005]
+        config_path.write_text(yaml.dump(test_config))
+
+        with pytest.raises(ValueError, match="go together"):
+            load_config(config_path)
+
+    def test_config_refuses_log_without_sign_in_fixed_effect(self, test_config, temp_dir):
+        """Test that the log of the outcome needs the sign in the fixed effect."""
+        test_config["estimation"]["gamma"]["dependent"] = "log_abs"
+        test_config["estimation"]["gamma"]["include_sign_in_fe"] = False
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+
+        with pytest.raises(ValueError, match="requires include_sign_in_fe"):
+            load_config(config_path)

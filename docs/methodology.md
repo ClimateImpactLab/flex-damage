@@ -38,8 +38,8 @@ the correlation between regional and global $\theta$ draws.
 ### 1. Data standardization
 
 Raw simulation data (from Monte Carlo runs across GCMs, RCPs, and
-SSPs) is standardized into a fixed 9-column parquet: region, year,
-y, T, log_income, w, sdev, scenario, y_sign.
+SSPs) is standardized into a fixed 11-column parquet: region, year,
+y, T, log_income, w, sdev, scenario, y_sign, cluster, T_comparison.
 
 **Code**: [`standardize()`](https://climateimpactlab.github.io/flex-damage/api/#standardize)
 
@@ -60,6 +60,17 @@ $N(\hat{\gamma}, SE(\hat{\gamma}))$.
 Observations where the outcome is negative are assigned to separate
 fixed-effect groups. Values below the 5th percentile of $|N|$ are
 dropped.
+
+By default the regression is run with the outcome in levels. With
+`estimation.gamma.dependent: log_abs` the dependent variable is the log
+of the absolute outcome, as in the equation above, so that $\gamma$ is
+an elasticity, and the rows with a zero outcome that the trim leaves are
+dropped.
+`estimation.gamma.fixed` sets the $\gamma$ of the regional step and
+reports the fitted value beside it. With a `cluster` column in the input
+the standard error is clustered by that column. With a
+`comparison_temperature` column the regression is run a second time with
+the bins of that column, and its $\gamma$ is reported beside the main one.
 
 **Code**: [`estimate_gamma()`](https://climateimpactlab.github.io/flex-damage/api/#estimate_gamma)
 

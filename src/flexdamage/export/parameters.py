@@ -132,6 +132,10 @@ def export_parameters(
         "n_fe_groups": global_results.get("n_fe_groups"),
         "gamma_quantiles": global_results.get("gamma_quantiles", []),
     }
+    # Keys that exist only when an option of the gamma step is set
+    for key in ("gamma_fitted", "gamma_comparison"):
+        if key in global_results:
+            global_results_data[key] = global_results[key]
 
     with open(global_json_path, "w") as f:
         json.dump(global_results_data, f, indent=2, default=str)
@@ -155,6 +159,8 @@ def export_parameters(
                 "income": config.data.columns.income,
                 "weight": config.data.columns.weight,
                 "scenario_columns": config.data.columns.scenario_columns,
+                "cluster": config.data.columns.cluster,
+                "comparison_temperature": config.data.columns.comparison_temperature,
             },
             "income_is_log": config.data.income_is_log,
             # Only where the config sets it, as the pipeline does not read collapse_mc
@@ -162,6 +168,9 @@ def export_parameters(
                 config.data.collapse_mc if "collapse_mc" in config.data.model_fields_set else None
             ),
             "temperature_reference_period": list(config.data.temperature_reference_period),
+            "comparison_temperature_reference_period": (
+                config.data.comparison_temperature_reference_period
+            ),
         },
         "estimation": {
             "formula": config.estimation.formula,
@@ -172,6 +181,11 @@ def export_parameters(
             "trim_percentile": config.estimation.gamma.trim_percentile,
             "include_sign_in_fe": config.estimation.gamma.include_sign_in_fe,
             "gamma_backend": global_results.get("backend"),
+            "gamma_dependent": global_results.get("dependent"),
+            "gamma_fixed": config.estimation.gamma.fixed,
+            "gamma_cluster": global_results.get("cluster"),
+            "gamma_n_zero_dropped": global_results.get("n_zero_dropped"),
+            "gamma_negative_weight_share": global_results.get("negative_weight_share"),
             "ridge_lambda": config.estimation.regional.ridge_lambda,
             "constraints": [
                 {"parameter": c.parameter, "type": c.type, "value": c.value}
@@ -226,6 +240,16 @@ def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> 
     gamma = global_results.get("gamma")
     gamma_se = global_results.get("gamma_se")
     r2 = global_results.get("r_squared")
+
+    fitted = global_results.get("gamma_fitted")
+    if fitted:
+        gamma_line = (
+            f"- **Gamma:** {gamma:.6g}, fixed by the config "
+            f"(fitted: {fitted['gamma']:.6g}, SE: {fitted['gamma_se']:.4g})"
+        )
+    else:
+        se_text = f" (SE: {gamma_se:.4g})" if gamma_se else ""
+        gamma_line = f"- **Globally-fitted gamma:** {gamma:.6g}{se_text}"
 
     constraint_lines = "\n".join(
         f"  - {c.get('parameter')}: {c.get('type')} {c.get('value')}" for c in constraints
@@ -282,7 +306,7 @@ D(T, Y) = ({formula}) * Y^gamma
 
 - **Regions:** {n_reg}
 - **Gamma quantiles:** {n_q}
-- **Globally-fitted gamma:** {gamma:.6g}{f' (SE: {gamma_se:.4g})' if gamma_se else ''}
+{gamma_line}
 - **Global R²:** {r2:.4f}{'' if r2 is None else ''}
 - **Constraints applied:**
 {constraint_lines}

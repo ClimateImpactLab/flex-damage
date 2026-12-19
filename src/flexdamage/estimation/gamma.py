@@ -13,6 +13,8 @@ Model:
 
 Where group = sign(y) × region × temperature_bin
 
+With dependent = log_abs the left side is log|y|, so gamma is an elasticity.
+
 This matches R's fixest/felm and handles 26M rows with 200k FE groups
 in ~30 seconds.
 """
@@ -37,7 +39,8 @@ def estimate_gamma(
     Estimate global income elasticity (gamma) via fixed-effects regression.
 
     Uses pyfixest for fast high-dimensional fixed effects regression
-    with two-way clustered standard errors (Cameron, Gelbach & Miller 2011).
+    with two-way clustered standard errors (Cameron, Gelbach & Miller 2011),
+    or standard errors clustered by the cluster column of the input.
 
     The regression model is::
 
@@ -47,7 +50,7 @@ def estimate_gamma(
     ----------
     con : duckdb.DuckDBPyConnection
         Active DuckDB connection with 'standardized' view containing columns:
-        region, year, y, T, log_income, w, sdev, scenario, y_sign.
+        region, year, y, T, log_income, w, sdev, scenario, y_sign, cluster, T_comparison.
     config : RunConfig
         Pipeline configuration with gamma estimation settings.
 
@@ -65,13 +68,68 @@ def estimate_gamma(
         - r_squared : float - R-squared of the FE regression
         - n_obs : int - Number of observations
         - n_fe_groups : int - Number of fixed effect groups
-        - backend : str or None - Backend that ran the regression
+        - backend : str - Backend that ran the regression
+        - dependent : str - Dependent variable of the regression, levels or log_abs
+        - cluster : str - Variables the clustered standard error is clustered by
+        - n_zero_dropped : int - Rows left by the trim that are dropped because the outcome
+          is zero (log_abs only)
+        - negative_weight_share : float - Share of the weight on negative outcomes
+        - gamma_fitted : dict - Fitted gamma and its standard errors, only when gamma is fixed
+        - gamma_comparison : dict - Gamma with the bins of the comparison temperature, only when
+          the input has that column
 
     Notes
     -----
     Positive gamma indicates adaptation: richer regions experience smaller
     damages from the same temperature change.
     """
+    gamma_config = config.estimation.gamma
+    if gamma_config.method != "fixed_effects":
+        raise ValueError(f"Gamma method '{gamma_config.method}' is not implemented")
+
+    # The optional columns must be complete where the config maps them
+    for mapped, missing in [
+        (config.data.columns.cluster, "cluster IS NULL"),
+        (
+            config.data.columns.comparison_temperature,
+            "NOT COALESCE(ISFINITE(T_comparison), FALSE)",
+        ),
+    ]:
+        if mapped:
+            n_missing = con.execute(
+                f"SELECT COUNT(*) FROM standardized WHERE {missing}"
+            ).fetchone()[0]
+            if n_missing > 0:
+                raise ValueError(f"The column '{mapped}' has {n_missing} missing values")
+
+    result = _fit_gamma(con, config, "T")
+
+    # Second fit with the temperature bins of the comparison column
+    if config.data.columns.comparison_temperature:
+        comparison = _fit_gamma(con, config, "T_comparison")
+        period = config.data.comparison_temperature_reference_period
+        result["gamma_comparison"] = {
+            "temperature_reference_period": list(period),
+            "gamma": comparison["gamma"],
+            "gamma_se": comparison["gamma_se"],
+        }
+
+    # A gamma fixed by the config replaces the fitted one, which is kept beside it
+    if gamma_config.fixed is not None:
+        se_keys = ["gamma_se", "gamma_se_iid", "gamma_se_hc1", "gamma_se_clustered"]
+        result["gamma_fitted"] = {key: result[key] for key in ["gamma"] + se_keys}
+        result["gamma"] = gamma_config.fixed
+        for key in se_keys:
+            result[key] = 0.0
+        result["gamma_quantiles"] = _compute_quantiles(
+            gamma_config.fixed, 0.0, gamma_config.n_quantiles
+        )
+
+    return result
+
+
+def _fit_gamma(con: duckdb.DuckDBPyConnection, config: RunConfig, temperature: str) -> Dict:
+    """Run the gamma regression with the temperature bins of one column of the standardized view."""
     gamma_config = config.estimation.gamma
     bin_width = gamma_config.temperature_bins
     n_quantiles = gamma_config.n_quantiles
@@ -81,10 +139,19 @@ def estimate_gamma(
     if gamma_config.include_sign_in_fe:
         fe_expr = f"""CONCAT(
             CAST(y_sign AS VARCHAR), '_', region, '_',
-            CAST(FLOOR(T / {bin_width}) AS INTEGER))"""
+            CAST(FLOOR({temperature} / {bin_width}) AS INTEGER))"""
     else:
         fe_expr = f"""CONCAT(
-            region, '_', CAST(FLOOR(T / {bin_width}) AS INTEGER))"""
+            region, '_', CAST(FLOOR({temperature} / {bin_width}) AS INTEGER))"""
+
+    # Dependent variable: y in levels, or log|y| without the rows where y is zero
+    log_abs = gamma_config.dependent == "log_abs"
+    y_expr = "LN(ABS(y))" if log_abs else "y"
+    zero_clause = "AND y <> 0" if log_abs else ""
+
+    # Clustering: the FE group and the year, or the cluster column of the input
+    cluster = "cluster" if config.data.columns.cluster else "fe_group + year"
+    cluster_select = ", cluster" if config.data.columns.cluster else ""
 
     # Optional trimming
     trim_clause = ""
@@ -97,18 +164,21 @@ def estimate_gamma(
         trim_clause = f"AND ABS(y) >= {threshold}"
         logger.info(f"Trimming: excluding |y| < {threshold:.6f} (bottom {100*trim_pct:.1f}%)")
 
+    where = f"""ISFINITE(y)
+          AND ISFINITE(log_income)
+          AND w > 0
+          {trim_clause}"""
+
     df = con.execute(f"""
         SELECT
-            y,
+            {y_expr} AS y,
             log_income,
             w,
             {fe_expr} AS fe_group,
-            year
+            year{cluster_select}
         FROM standardized
-        WHERE ISFINITE(y)
-          AND ISFINITE(log_income)
-          AND w > 0
-          {trim_clause}
+        WHERE {where}
+          {zero_clause}
     """).df()
 
     n_obs = len(df)
@@ -117,14 +187,35 @@ def estimate_gamma(
     logger.info(f"Gamma estimation: {n_obs:,} obs, {n_groups:,} FE groups, {n_years} years")
 
     if n_obs < 10:
-        logger.warning("Too few observations for gamma estimation")
-        return _default_gamma_result(n_quantiles)
+        raise RuntimeError(f"Too few observations for gamma estimation: {n_obs}")
+
+    # Describe the sample: rows dropped at zero and weight on negative outcomes
+    n_zero_dropped = 0
+    if log_abs:
+        n_zero_dropped = con.execute(
+            f"SELECT COUNT(*) FROM standardized WHERE {where} AND y = 0"
+        ).fetchone()[0]
+    negative_weight_share = float(con.execute(f"""
+        SELECT SUM(CASE WHEN y < 0 THEN w ELSE 0 END) / SUM(w)
+        FROM standardized
+        WHERE {where}
+          {zero_clause}
+    """).fetchone()[0])
+    sample = {
+        "dependent": gamma_config.dependent,
+        "cluster": cluster,
+        "n_zero_dropped": n_zero_dropped,
+        "negative_weight_share": negative_weight_share,
+    }
 
     # Step 2: dispatch on backend (pyfixest default, R fixest opt-in)
     backend = getattr(gamma_config, "backend", "pyfixest")
     if backend == "fixest":
         try:
-            return _estimate_gamma_fixest_r(df, gamma_config, n_quantiles, n_obs, n_groups)
+            result = _estimate_gamma_fixest_r(
+                df, gamma_config, n_quantiles, n_obs, n_groups, cluster
+            )
+            return {**result, **sample}
         except Exception as e:
             logger.error(f"R fixest backend failed: {e}; falling back to pyfixest")
             # fall through to pyfixest path
@@ -132,8 +223,7 @@ def estimate_gamma(
     try:
         import pyfixest as pf
     except ImportError:
-        logger.warning("pyfixest not installed, falling back to linearmodels")
-        return _estimate_gamma_linearmodels(df, gamma_config, n_quantiles)
+        raise ImportError("pyfixest is required for gamma estimation")
 
     # pyfixest formula: y ~ x | FE1 + FE2
     # Compute SE with multiple vcov types for diagnostics
@@ -157,12 +247,12 @@ def estimate_gamma(
         )
         gamma_se_hc1 = float(result_hc1.se().iloc[0])
 
-        # Two-way clustered SE (region-temp-bin-sign x year)
+        # Two-way clustered SE (region-temp-bin-sign x year), or by the cluster column
         result_clust = pf.feols(
             "y ~ log_income | fe_group + year",
             data=df,
             weights="w",
-            vcov={"CRV1": "fe_group + year"},
+            vcov={"CRV1": cluster},
         )
         gamma_se_clustered = float(result_clust.se().iloc[0])
 
@@ -204,6 +294,7 @@ def estimate_gamma(
         "n_fe_groups": n_groups,
         "gamma_quantiles": gamma_quantiles,
         "backend": "pyfixest",
+        **sample,
     }
 
 
@@ -218,6 +309,7 @@ out_json  <- args[2]
 n_threads <- if (length(args) >= 3) as.integer(args[3]) else parallel::detectCores()
 file_kind <- if (length(args) >= 4) args[4] else "csv"
 tol       <- if (length(args) >= 5) as.numeric(args[5]) else 1e-10
+cluster   <- if (length(args) >= 6) args[6] else "fe_group + year"
 setFixest_nthreads(n_threads)
 t0 <- Sys.time()
 if (file_kind == "parquet") {
@@ -239,7 +331,7 @@ t1 <- Sys.time()
 m_iid     <- feols(y ~ log_income | fe_group + year, data = df, weights = ~w, vcov = "iid",       fixef.tol = tol)
 m_hc1     <- feols(y ~ log_income | fe_group + year, data = df, weights = ~w, vcov = "hetero",    fixef.tol = tol)
 m_clust   <- feols(y ~ log_income | fe_group + year, data = df, weights = ~w,
-                   cluster = ~fe_group + year, fixef.tol = tol)
+                   cluster = as.formula(paste("~", cluster)), fixef.tol = tol)
 elapsed <- as.numeric(Sys.time() - t1, units = "secs")
 gamma          <- unname(m_iid$coefficients["log_income"])
 se_iid         <- unname(sqrt(diag(m_iid$cov.scaled))["log_income"])
@@ -271,7 +363,9 @@ def _r_has_duckdb(rscript: str = "Rscript") -> bool:
         return False
 
 
-def _estimate_gamma_fixest_r(df, gamma_config, n_quantiles: int, n_obs: int, n_groups: int) -> Dict:
+def _estimate_gamma_fixest_r(
+    df, gamma_config, n_quantiles: int, n_obs: int, n_groups: int, cluster: str = "fe_group + year"
+) -> Dict:
     """Run the gamma FE regression via R fixest (50-200x faster than pyfixest at scale)."""
     import json
     import os
@@ -285,22 +379,24 @@ def _estimate_gamma_fixest_r(df, gamma_config, n_quantiles: int, n_obs: int, n_g
     file_kind = "parquet" if use_parquet else "csv"
     logger.info(f"R fixest backend: handoff via {file_kind}, threads={n_threads}")
 
+    columns = ["y", "log_income", "year", "fe_group", "w"]
+    if cluster == "cluster":
+        columns.append("cluster")
+
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         if use_parquet:
             in_file = tmp / "prepped.parquet"
-            df[["y", "log_income", "year", "fe_group", "w"]].to_parquet(
-                in_file, index=False, compression="zstd"
-            )
+            df[columns].to_parquet(in_file, index=False, compression="zstd")
         else:
             in_file = tmp / "prepped.csv"
-            df[["y", "log_income", "year", "fe_group", "w"]].to_csv(in_file, index=False)
+            df[columns].to_csv(in_file, index=False)
         script_file = tmp / "gamma.R"
         out_json = tmp / "result.json"
         script_file.write_text(_R_GAMMA_SCRIPT)
 
         cmd = [rscript, str(script_file), str(in_file), str(out_json),
-               str(n_threads), file_kind, "1e-10"]
+               str(n_threads), file_kind, "1e-10", cluster]
         logger.info(f"Running R fixest: {' '.join(cmd[:3])} ...")
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.stdout:
@@ -337,61 +433,6 @@ def _estimate_gamma_fixest_r(df, gamma_config, n_quantiles: int, n_obs: int, n_g
     }
 
 
-def _estimate_gamma_linearmodels(df, gamma_config, n_quantiles: int) -> Dict:
-    """
-    Fallback to linearmodels PanelOLS if pyfixest is not available.
-
-    Slower but correct.
-    """
-    try:
-        from linearmodels.panel import PanelOLS
-    except ImportError:
-        logger.error("Neither pyfixest nor linearmodels installed")
-        raise ImportError("Install pyfixest or linearmodels for gamma estimation")
-
-    n_obs = len(df)
-    n_groups = df["fe_group"].nunique()
-
-    # Set panel index: (entity, time)
-    df = df.set_index(["fe_group", "year"])
-
-    mod = PanelOLS(
-        dependent=df["y"],
-        exog=df[["log_income"]],
-        weights=df["w"],
-        entity_effects=True,
-        time_effects=True,
-    )
-
-    if gamma_config.cluster_se:
-        result = mod.fit(
-            cov_type="clustered",
-            cluster_entity=True,
-            cluster_time=True,
-            low_memory=True,
-        )
-    else:
-        result = mod.fit(cov_type="robust", low_memory=True)
-
-    gamma = float(result.params.iloc[0])
-    gamma_se = float(result.std_errors.iloc[0])
-    r_squared = float(result.rsquared)
-
-    logger.info(f"Gamma (linearmodels): {gamma:.6f} (SE: {gamma_se:.6f}, R²: {r_squared:.4f})")
-
-    gamma_quantiles = _compute_quantiles(gamma, gamma_se, n_quantiles)
-
-    return {
-        "gamma": gamma,
-        "gamma_se": gamma_se,
-        "r_squared": r_squared,
-        "n_obs": n_obs,
-        "n_fe_groups": n_groups,
-        "gamma_quantiles": gamma_quantiles,
-        "backend": "linearmodels",
-    }
-
-
 def _compute_quantiles(gamma: float, gamma_se: float, n_quantiles: int) -> List[float]:
     """
     Generate gamma quantiles using normal distribution.
@@ -409,16 +450,3 @@ def _compute_quantiles(gamma: float, gamma_se: float, n_quantiles: int) -> List[
     quantiles = norm.ppf(probs, loc=gamma, scale=gamma_se)
 
     return quantiles.tolist()
-
-
-def _default_gamma_result(n_quantiles: int) -> Dict:
-    """Return default result when estimation fails."""
-    return {
-        "gamma": 0.0,
-        "gamma_se": 0.0,
-        "r_squared": 0.0,
-        "n_obs": 0,
-        "n_fe_groups": 0,
-        "gamma_quantiles": [0.0] * n_quantiles,
-        "backend": None,
-    }
