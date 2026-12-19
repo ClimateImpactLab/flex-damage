@@ -132,8 +132,9 @@ def compute_all_error_terms(
 
         # Check for NULL values (can happen with empty data)
         if any(v is None for v in g_stats):
-            logger.warning("Global polynomial stats contain NULL, insufficient data")
-            return pd.DataFrame(columns=["region", "rho", "zeta", "eta", "rsqr2"])
+            raise RuntimeError(
+                f"Error terms cannot be computed at gamma {gamma}: no data for the global fit"
+            )
 
         # Solve 3x3 for global polynomial: y_normed = intercept + alpha*T + beta*T²
         XtWX = np.array([
@@ -149,6 +150,10 @@ def compute_all_error_terms(
         except np.linalg.LinAlgError:
             g_coef = np.linalg.lstsq(XtWX, XtWy, rcond=None)[0]
 
+        if not np.isfinite(g_coef).all():
+            raise RuntimeError(
+                f"Error terms cannot be computed at gamma {gamma}: the global fit has no solution"
+            )
         intercept_g, alpha_g, beta_g = g_coef
 
         # Create global residuals view
@@ -229,8 +234,9 @@ def compute_all_error_terms(
         """).df()
 
         if result.empty:
-            logger.warning("No regions with sufficient data for error terms")
-            return pd.DataFrame(columns=["region", "rho", "zeta", "eta", "rsqr2"])
+            raise RuntimeError(
+                f"Error terms cannot be computed at gamma {gamma}: no region has enough rows"
+            )
 
         # Compute eta and rsqr2 in numpy
         zeta = result["zeta"].values
@@ -253,13 +259,24 @@ def compute_all_error_terms(
         valid_ee = sum_EE > 0
         rsqr2[valid_ee] = np.clip(1.0 - SSR[valid_ee] / sum_EE[valid_ee], 0, 1)
 
-        return pd.DataFrame({
+        errors = pd.DataFrame({
             "region": result["region"].values,
             "rho": result["rho"].values,
             "zeta": zeta,
             "eta": eta,
             "rsqr2": rsqr2,
         })
+
+        # Every region needs its error terms, and each of them a number
+        missing = sorted(set(regional_params["region"]) - set(errors["region"]))
+        finite = np.isfinite(errors[["rho", "zeta", "eta"]].to_numpy(dtype=float)).all(axis=1)
+        if missing or not finite.all():
+            without = missing + errors.loc[~finite, "region"].tolist()
+            raise RuntimeError(
+                f"Error terms cannot be computed at gamma {gamma} for {len(without)} regions, "
+                f"the first: {without[:5]}"
+            )
+        return errors
 
     finally:
         # Cleanup temp parquet

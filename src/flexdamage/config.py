@@ -88,7 +88,10 @@ class ColumnMapping(BaseModel):
 
     # Optional columns
     sdev: Optional[str] = Field(
-        None, description="MC standard deviation column (NULL if unavailable)"
+        None,
+        description="Column with the standard deviation of the outcome across the members "
+        "behind each row, in the units of the outcome. It is added to the error that zeta "
+        "and eta describe (NULL if unavailable)",
     )
     cluster: Optional[str] = Field(
         None, description="Column to cluster the gamma standard error by (NULL if unavailable)"
