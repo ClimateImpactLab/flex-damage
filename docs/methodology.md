@@ -121,9 +121,17 @@ residuals. Maintains spatial covariance in Monte Carlo draws.
 
 **$\zeta_{ik}$**: Temperature-dependent error scale, fit without
 intercept: $E_{it} = \zeta_{ik} T_t + \phi_{it}$. Zero at the
-baseline of the reference period by construction.
+baseline of the reference period by construction. $E_{it}$ is the absolute
+residual of the regional fit. Where the input has a member spread column
+(`data.columns.sdev`, the standard deviation of the outcome across the
+members behind a row), the spread divided by $Y^{\gamma}$ is added in
+quadrature: $E_{it} = \sqrt{r_{it}^2 + (s_{it} / Y_{it}^{\gamma})^2}$. A row
+without a spread counts with a spread of zero.
 
 **$\eta_{ik}$**: Standard deviation of $\phi_{it}$.
+
+A run stops when these terms cannot be computed for a region, for example
+when a gamma quantile is so far out that the normalized outcome overflows.
 
 **Code**: [`compute_all_error_terms()`](https://climateimpactlab.github.io/flex-damage/api/#compute_all_error_terms)
 
