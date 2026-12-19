@@ -12,7 +12,9 @@ import pytest
 import yaml
 
 from flexdamage import FlexDamagePipeline, RunConfig, load_config
+from flexdamage import pipeline as pipeline_module
 from flexdamage.export.parameters import PARAMETER_COLUMNS, export_parameters
+from flexdamage.utils import limit_duckdb_memory, memory_limit_gb
 
 from conftest import TRUE_GAMMA
 
@@ -513,3 +515,50 @@ class TestPipeline:
                 files.append(Path(summary["output_csv"]).read_bytes())
 
         assert files[0] == files[1]
+
+    @pytest.mark.parametrize(
+        "job, expected",
+        [
+            ({}, 60.0),
+            ({"SLURM_MEM_PER_NODE": "8192"}, 8.0),
+            ({"SLURM_MEM_PER_NODE": "102400"}, 60.0),
+            ({"SLURM_MEM_PER_CPU": "2048", "SLURM_CPUS_ON_NODE": "4"}, 8.0),
+            ({"SLURM_MEM_PER_NODE": "unknown"}, 60.0),
+        ],
+    )
+    def test_memory_limit_is_capped_by_the_slurm_job(self, monkeypatch, job, expected):
+        """Test that the memory limit of the config is capped at the memory of the Slurm job."""
+        for name in ("SLURM_MEM_PER_NODE", "SLURM_MEM_PER_CPU", "SLURM_CPUS_ON_NODE"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in job.items():
+            monkeypatch.setenv(name, value)
+
+        assert memory_limit_gb(60.0) == expected
+
+    def test_duckdb_gets_its_share_of_the_memory_limit(self, monkeypatch):
+        """Test that a connection is given three quarters of the capped limit."""
+        monkeypatch.setenv("SLURM_MEM_PER_NODE", "8192")
+        con = duckdb.connect()
+        try:
+            share = limit_duckdb_memory(con, 60.0)
+            reported = con.execute("SELECT current_setting('memory_limit')").fetchone()[0]
+        finally:
+            con.close()
+
+        assert share == 6.0
+        assert reported.startswith("5.5 GiB")
+
+    def test_pipeline_limits_the_memory_of_the_gamma_step(self, test_config_path, monkeypatch):
+        """Test that the connection of the gamma step has the limit of the job, not of the node."""
+        monkeypatch.setenv("SLURM_MEM_PER_NODE", "8192")
+        seen = []
+        estimate_gamma = pipeline_module.estimate_gamma
+
+        def record(con, config):
+            seen.append(con.execute("SELECT current_setting('memory_limit')").fetchone()[0])
+            return estimate_gamma(con, config)
+
+        monkeypatch.setattr(pipeline_module, "estimate_gamma", record)
+        FlexDamagePipeline(test_config_path).run()
+
+        assert seen == ["5.5 GiB"]
