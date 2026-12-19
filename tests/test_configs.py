@@ -11,7 +11,7 @@ from flexdamage import load_config
 
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
 INPUTS = "/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs"
-PARAMETERS = "/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters"
+PARAMETERS = "/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/unconstrained"
 
 ALL_CONFIGS = sorted(CONFIGS_DIR.rglob("*.yaml"))
 # The configs of the release are those that set a layer
@@ -50,6 +50,17 @@ class TestConfigs:
         folder = f"{INPUTS}/{sector.name}/{sector.layer}/{resolution}/"
         assert config.data.source.startswith(folder)
         assert config.output.parameters_dir == PARAMETERS
+
+    @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
+    def test_release_config_keeps_its_bound_without_applying_it(self, path):
+        """Test that the config fits without constraint and lists the bound of 1.3.1 on beta."""
+        config = load_config(path)
+        kind = "min" if config.sector.name in ("mortality", "energy") else "max"
+        kept = [(c.parameter, c.type, c.value) for c in config.estimation.constraints.bounds]
+
+        assert config.estimation.constraint_preset == "none"
+        assert config.estimation.constraint_bounds == []
+        assert kept == [("beta", kind, 0)]
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_sets_period_and_collapse(self, path):

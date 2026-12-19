@@ -16,8 +16,8 @@ import yaml
 # True parameters for synthetic data
 TRUE_GAMMA = 0.3
 TRUE_PARAMS = {
-    "REG_A": {"intercept": 10.0, "alpha": -50.0, "beta": 5.0},
-    "REG_B": {"intercept": -5.0, "alpha": 100.0, "beta": -10.0},
+    "REG_A": {"intercept": 0.010, "alpha": -0.050, "beta": 0.005},
+    "REG_B": {"intercept": -0.005, "alpha": 0.100, "beta": -0.010},
     "REG_C": {"intercept": 0.0, "alpha": 0.0, "beta": 0.0},
 }
 
@@ -54,7 +54,7 @@ def synthetic_data() -> pd.DataFrame:
                     # Generate outcome
                     y_norm = intercept + alpha * T + beta * T**2
                     y = y_norm * np.exp(TRUE_GAMMA * log_income)
-                    y += np.random.normal(0, 50)
+                    y += np.random.normal(0, 0.05)
 
                     rows.append({
                         "region": region,
@@ -65,7 +65,11 @@ def synthetic_data() -> pd.DataFrame:
                         "pop": population,
                         "rcp": rcp,
                         "ssp": ssp,
-                        "sdev": np.random.uniform(0.1, 1.0) if np.random.random() < 0.5 else None,
+                        "sdev": (
+                            np.random.uniform(0.0001, 0.001)
+                            if np.random.random() < 0.5
+                            else None
+                        ),
                     })
 
     return pd.DataFrame(rows)

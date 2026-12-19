@@ -88,7 +88,10 @@ class ColumnMapping(BaseModel):
 
     # Optional columns
     sdev: Optional[str] = Field(
-        None, description="MC standard deviation column (NULL if unavailable)"
+        None,
+        description="Column with the standard deviation of the outcome across the members "
+        "behind each row, in the units of the outcome. It is added to the error that zeta "
+        "and eta describe (NULL if unavailable)",
     )
     cluster: Optional[str] = Field(
         None, description="Column to cluster the gamma standard error by (NULL if unavailable)"
@@ -291,6 +294,116 @@ class Constraint(BaseModel):
         return self
 
 
+class ConstraintRule(BaseModel):
+    """
+    One rule on the shape of the regional curve alpha * T + beta * T^2.
+
+    Examples:
+    - convex curve: type="convex"
+    - beta between -1 and 0: type="coef_bound", coefficient="beta", min=-1, max=0
+    - damages that do not fall between 0 and 6 degrees: type="monotone",
+      direction="increasing", range=[0, 6]
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., description="Name of the rule, unique in the config")
+    type: Literal["coef_sign", "coef_bound", "monotone", "convex", "concave"] = Field(
+        ..., description="Kind of rule"
+    )
+    coefficient: Optional[Literal["alpha", "beta"]] = Field(
+        None, description="Coefficient of a coef_sign or coef_bound rule"
+    )
+    sign: Optional[Literal["positive", "negative"]] = Field(
+        None, description="Sign of the coefficient in a coef_sign rule"
+    )
+    min: Optional[float] = Field(None, description="Lower bound of a coef_bound rule")
+    max: Optional[float] = Field(None, description="Upper bound of a coef_bound rule")
+    direction: Optional[Literal["increasing", "decreasing"]] = Field(
+        None, description="Direction of a monotone rule"
+    )
+    range: Optional[Tuple[float, float]] = Field(
+        None, description="Lowest and highest temperature a monotone rule holds over"
+    )
+    groups: Optional[List[str]] = Field(
+        None, description="Region groups the rule applies to (all regions if not set)"
+    )
+
+    @model_validator(mode="after")
+    def validate_rule(self) -> "ConstraintRule":
+        needed = {
+            "coef_sign": {"coefficient", "sign"},
+            "coef_bound": {"coefficient"},
+            "monotone": {"direction", "range"},
+            "convex": set(),
+            "concave": set(),
+        }[self.type]
+        allowed = needed | ({"min", "max"} if self.type == "coef_bound" else set())
+        given = {
+            name for name in ("coefficient", "sign", "min", "max", "direction", "range")
+            if getattr(self, name) is not None
+        }
+        if needed - given:
+            raise ValueError(f"Rule '{self.id}' of type '{self.type}' requires {sorted(needed)}")
+        if given - allowed:
+            extra = sorted(given - allowed)
+            raise ValueError(f"Rule '{self.id}' of type '{self.type}' takes no {extra}")
+        if self.type == "coef_bound" and self.min is None and self.max is None:
+            raise ValueError(f"Rule '{self.id}' requires 'min' and/or 'max'")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(f"Rule '{self.id}' has 'min' above 'max'")
+        if self.range is not None and self.range[0] > self.range[1]:
+            raise ValueError(f"Rule '{self.id}' must give its range as [lowest, highest]")
+        return self
+
+
+class RegionGroups(BaseModel):
+    """Table that gives the group of each region, for rules that apply to groups."""
+
+    file: str = Field(..., description="Path to a CSV with one row per region")
+    region_column: str = Field("region", description="Column with the region identifier")
+    group_column: str = Field("group", description="Column with the group of the region")
+
+
+class ConstraintRules(BaseModel):
+    """
+    Constraints of the regional fit, with a preset.
+
+    - bounds: the bounds listed on a coefficient, applied as in the list form
+    - none: least squares in each region, no constraint. Bounds can still be
+      listed: they are not applied, and the same config fits with them under
+      bounds
+    - rules: least squares under the rules, which can differ by region group
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    preset: Literal["bounds", "none", "rules"] = Field(..., description="Kind of fit")
+    bounds: List[Constraint] = Field(
+        default_factory=list,
+        description="Bounds of the bounds preset, kept and not applied with none",
+    )
+    rules: List[ConstraintRule] = Field(
+        default_factory=list, description="Rules of the rules preset"
+    )
+    region_groups: Optional[RegionGroups] = Field(
+        None, description="Groups of the regions, for rules that name groups"
+    )
+
+    @model_validator(mode="after")
+    def validate_preset(self) -> "ConstraintRules":
+        if self.preset == "rules" and self.bounds:
+            raise ValueError(f"Preset '{self.preset}' takes no 'bounds'")
+        if self.preset != "rules" and (self.rules or self.region_groups):
+            raise ValueError(f"Preset '{self.preset}' takes no 'rules' or 'region_groups'")
+        ids = [rule.id for rule in self.rules]
+        if len(set(ids)) < len(ids):
+            raise ValueError("Rule ids must be unique")
+        if self.region_groups is None and any(rule.groups for rule in self.rules):
+            raise ValueError("Rules that name groups require 'region_groups'")
+        return self
+
+
 class EstimationSettings(BaseModel):
     """Estimation configuration."""
 
@@ -301,7 +414,25 @@ class EstimationSettings(BaseModel):
 
     gamma: GammaSettings = Field(default_factory=GammaSettings)
     regional: RegionalSettings = Field(default_factory=RegionalSettings)
-    constraints: List[Constraint] = Field(default_factory=list)
+    constraints: Union[List[Constraint], ConstraintRules] = Field(
+        default_factory=list,
+        description="Constraints of the regional fit: a list of bounds on a coefficient, "
+        "or a mapping with a preset (bounds, none or rules) and its rules",
+    )
+
+    @property
+    def constraint_preset(self) -> str:
+        """Preset of the constraints, bounds for the list form."""
+        if isinstance(self.constraints, ConstraintRules):
+            return self.constraints.preset
+        return "bounds"
+
+    @property
+    def constraint_bounds(self) -> List[Constraint]:
+        """Bounds on a coefficient that the bounds preset applies."""
+        if isinstance(self.constraints, ConstraintRules):
+            return self.constraints.bounds if self.constraints.preset == "bounds" else []
+        return self.constraints
 
 
 # =============================================================================
@@ -337,7 +468,8 @@ class ExecutionSettings(BaseModel):
     memory_limit_gb: float = Field(
         200.0,
         gt=0,
-        description="Total memory limit in GB",
+        description="Total memory limit in GB, capped at the memory of the Slurm job when "
+        "there is one. DuckDB gets three quarters of it and spills to disk beyond",
     )
 
     memory_per_worker_gb: float = Field(

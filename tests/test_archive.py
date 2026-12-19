@@ -474,6 +474,7 @@ class TestArchive:
             (None, "See metadata.json"),
             ([], "none"),
             ([{"parameter": "beta", "type": "max", "value": 0.0}], "beta <= 0"),
+            ([{"id": "rising", "type": "monotone", "direction": "increasing"}], "rising: monotone"),
             (
                 [
                     {"parameter": "alpha", "type": "min", "value": -1.5},

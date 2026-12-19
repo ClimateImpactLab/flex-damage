@@ -134,6 +134,14 @@ def export_parameters(
     df.to_csv(csv_path, index=False, float_format="%.10g")
 
     n_regions = df["region"].nunique()
+
+    # Rows whose fit sits on a constraint, where the regional step marked them
+    n_constrained_rows = None
+    n_constrained_regions = None
+    if "constrained" in regional_results.columns:
+        on_constraint = regional_results["constrained"].astype(bool)
+        n_constrained_rows = int(on_constraint.sum())
+        n_constrained_regions = int(regional_results.loc[on_constraint, "region"].nunique())
     n_rows = len(df)
 
     logger.info(f"Exported {n_rows} rows ({n_regions} regions × {n_quantiles} quantiles) to {csv_path}")
@@ -206,16 +214,16 @@ def export_parameters(
             "gamma_n_zero_dropped": global_results.get("n_zero_dropped"),
             "gamma_negative_weight_share": global_results.get("negative_weight_share"),
             "ridge_lambda": config.estimation.regional.ridge_lambda,
-            "constraints": [
-                {"parameter": c.parameter, "type": c.type, "value": c.value}
-                for c in config.estimation.constraints
-            ],
+            "constraint_preset": config.estimation.constraint_preset,
+            "constraints": _constraints_for_metadata(config),
         },
         "output": {"quantile_column": config.output.quantile_column},
         "output_stats": {
             "n_regions": n_regions,
             "n_gamma_quantiles": n_quantiles,
             "n_rows": n_rows,
+            "n_constrained_rows": n_constrained_rows,
+            "n_constrained_regions": n_constrained_regions,
         },
         "summary_statistics": _compute_summary_stats(df),
     }
@@ -237,6 +245,30 @@ def export_parameters(
         "metadata_json": metadata_json_path,
         "readme": readme_path,
     }
+
+
+def _constraints_for_metadata(config: RunConfig) -> list:
+    """Return the bounds of the fit, or its rules with the rules preset."""
+    estimation = config.estimation
+    if estimation.constraint_preset == "rules":
+        return [rule.model_dump(exclude_none=True) for rule in estimation.constraints.rules]
+    return [
+        {"parameter": c.parameter, "type": c.type, "value": c.value}
+        for c in estimation.constraint_bounds
+    ]
+
+
+def _constraint_line(constraint: Dict) -> str:
+    """Return the README line of a bound or of a rule."""
+    if "id" in constraint:
+        details = ", ".join(
+            f"{key} {value}" for key, value in constraint.items() if key not in ("id", "type")
+        )
+        line = f"  - {constraint['id']}: {constraint['type']}"
+        return line + (f" ({details})" if details else "")
+    return (
+        f"  - {constraint.get('parameter')}: {constraint.get('type')} {constraint.get('value')}"
+    )
 
 
 def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> str:
@@ -292,9 +324,7 @@ def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> 
             "\n| `quantile` | Probability of the gamma quantile of this row. | dimensionless |"
         )
 
-    constraint_lines = "\n".join(
-        f"  - {c.get('parameter')}: {c.get('type')} {c.get('value')}" for c in constraints
-    ) or "  (none)"
+    constraint_lines = "\n".join(_constraint_line(c) for c in constraints) or "  (none)"
 
     return f"""# {name.title()} ({sub}): flexible damage function parameters
 
