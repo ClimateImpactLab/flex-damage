@@ -65,6 +65,7 @@ def estimate_gamma(
         - r_squared : float - R-squared of the FE regression
         - n_obs : int - Number of observations
         - n_fe_groups : int - Number of fixed effect groups
+        - backend : str or None - Backend that ran the regression
 
     Notes
     -----
@@ -202,6 +203,7 @@ def estimate_gamma(
         "n_obs": n_obs,
         "n_fe_groups": n_groups,
         "gamma_quantiles": gamma_quantiles,
+        "backend": "pyfixest",
     }
 
 
@@ -331,6 +333,7 @@ def _estimate_gamma_fixest_r(df, gamma_config, n_quantiles: int, n_obs: int, n_g
         "n_obs": n_obs,
         "n_fe_groups": n_groups,
         "gamma_quantiles": gamma_quantiles,
+        "backend": "fixest",
     }
 
 
@@ -385,6 +388,7 @@ def _estimate_gamma_linearmodels(df, gamma_config, n_quantiles: int) -> Dict:
         "n_obs": n_obs,
         "n_fe_groups": n_groups,
         "gamma_quantiles": gamma_quantiles,
+        "backend": "linearmodels",
     }
 
 
@@ -416,4 +420,5 @@ def _default_gamma_result(n_quantiles: int) -> Dict:
         "n_obs": 0,
         "n_fe_groups": 0,
         "gamma_quantiles": [0.0] * n_quantiles,
+        "backend": None,
     }

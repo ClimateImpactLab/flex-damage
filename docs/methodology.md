@@ -86,7 +86,9 @@ are config-driven: $\beta \leq 0$ for agriculture (concavity),
 $\beta \geq 0$ for mortality (convexity).
 
 The intercept $\delta_i$ is dropped from the output: at the
-1986 to 2005 baseline climatology ($T = 0$), damage is zero.
+climatology of the reference period ($T = 0$), damage is zero.
+The reference period is 1986 to 2005 by default and is set in the config
+to match the input (`data.temperature_reference_period`).
 
 **Code**: [`fit_regional_polynomials()`](https://climateimpactlab.github.io/flex-damage/api/#fit_regional_polynomials)
 
@@ -99,7 +101,7 @@ residuals. Maintains spatial covariance in Monte Carlo draws.
 
 **$\zeta_{ik}$**: Temperature-dependent error scale, fit without
 intercept: $E_{it} = \zeta_{ik} T_t + \phi_{it}$. Zero at the
-1986 to 2005 baseline by construction.
+baseline of the reference period by construction.
 
 **$\eta_{ik}$**: Standard deviation of $\phi_{it}$.
 

@@ -111,6 +111,13 @@ class DataSettings(BaseModel):
         description="Set True if income column is already log-transformed",
     )
 
+    # Reference period of the temperature anomaly
+    temperature_reference_period: Tuple[int, int] = Field(
+        (1986, 2005),
+        description="First and last year of the period the temperature column is relative to. "
+                    "It is written to the output files and must match the input",
+    )
+
     # Optional external socioeconomic data
     socioeconomic_source: Optional[str] = Field(
         None,
@@ -124,6 +131,13 @@ class DataSettings(BaseModel):
         False,
         description="If True, collapse batch+GCM Monte Carlo draws to scenario means before estimation",
     )
+
+    @model_validator(mode="after")
+    def validate_reference_period(self) -> "DataSettings":
+        start, end = self.temperature_reference_period
+        if start > end:
+            raise ValueError("temperature_reference_period must be [first year, last year]")
+        return self
 
 
 # =============================================================================

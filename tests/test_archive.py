@@ -55,6 +55,14 @@ def write_dataset(folder, name):
     (folder / f"{name}__metadata.json").write_text(json.dumps(metadata))
 
 
+def set_reference_period(folder, name, period):
+    """Set the temperature reference period in the metadata file of a dataset."""
+    path = folder / f"{name}__metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["data"] = {"temperature_reference_period": period}
+    path.write_text(json.dumps(metadata))
+
+
 def edit_global_results(folder, name, **changes):
     """Change keys of the global results file of a dataset."""
     path = folder / f"{name}__global_results.json"
@@ -170,7 +178,43 @@ class TestArchive:
     def test_record_text_names_both_resolutions(self, uploader):
         """Test that the README and the record description name both resolutions."""
         readme = uploader.generate_readme("0.0.0", [])
-        description = uploader.build_zenodo_metadata("0.0.0", readme)["description"]
+        description = uploader.build_zenodo_metadata("0.0.0", readme, [])["description"]
 
         assert "impact region and country resolution" in " ".join(readme.split())
         assert "impact region and country resolution" in description
+
+    @pytest.mark.parametrize("period, years", [(None, (1986, 2005)), ([2001, 2010], (2001, 2010))])
+    def test_texts_name_temperature_reference_period(self, uploader, temp_dir, period, years):
+        """Test that the archive texts name the temperature reference period of the datasets."""
+        write_dataset(temp_dir, "mortality__allcause")
+        if period:
+            set_reference_period(temp_dir, "mortality__allcause", period)
+
+        datasets = uploader.collect_datasets(temp_dir)
+        readme = uploader.generate_readme("0.0.0", datasets)
+        sector_readme = uploader.generate_sector_readme("mortality", datasets)
+        description = uploader.build_zenodo_metadata("0.0.0", readme, datasets)["description"]
+
+        start, end = years
+        assert f"relative to the {start} to {end} climatology" in readme
+        assert f"degrees Celsius vs {start}-{end} climatology" in sector_readme
+        assert f"relative to the {start} to {end} climatology" in description
+
+    def test_dataset_without_reference_period_is_1986_to_2005(self, uploader, temp_dir):
+        """Test that a dataset without the period is accepted beside one that says 1986 to 2005."""
+        write_dataset(temp_dir, "mortality__allcause")
+        write_dataset(temp_dir, "mortality__allcause_country")
+        set_reference_period(temp_dir, "mortality__allcause_country", [1986, 2005])
+
+        datasets = uploader.collect_datasets(temp_dir)
+
+        assert uploader.reference_period(datasets) == (1986, 2005)
+
+    def test_datasets_of_different_reference_periods_are_refused(self, uploader, temp_dir):
+        """Test that datasets with different temperature reference periods stop the build."""
+        write_dataset(temp_dir, "mortality__allcause")
+        write_dataset(temp_dir, "mortality__allcause_country")
+        set_reference_period(temp_dir, "mortality__allcause_country", [2001, 2010])
+
+        with pytest.raises(ValueError, match="different temperature reference periods"):
+            uploader.collect_datasets(temp_dir)

@@ -199,7 +199,8 @@ def collect_datasets(input_dir: Path) -> List[dict]:
     Returns list of dataset info with paths to CSV, global_results, metadata.
     Raises ValueError if a dataset has no complete global results, if its CSV
     does not have one row per region and gamma quantile, or if the datasets
-    were written by different versions of the package.
+    were written by different versions of the package or have different
+    temperature reference periods.
     """
     datasets = []
     seen = set()
@@ -280,10 +281,14 @@ def collect_datasets(input_dir: Path) -> List[dict]:
         if not (rows_per_region == n_quantiles).all():
             raise ValueError(f"{csv_path.name} does not have {n_quantiles} rows for every region")
 
-        # Version of the package that wrote this dataset
+        # Version of the package that wrote this dataset, and its temperature reference period.
+        # Files written before the period was recorded are relative to 1986 to 2005.
         written_by = None
+        period = (1986, 2005)
         if meta_path.exists():
-            written_by = read_json(meta_path).get("flexdamage_version")
+            meta = read_json(meta_path)
+            written_by = meta.get("flexdamage_version")
+            period = tuple(meta.get("data", {}).get("temperature_reference_period", period))
 
         # Per-sub README sibling (e.g. mortality__allcause_country__README.md)
         readme_path = input_dir / f"{base}__README.md"
@@ -303,17 +308,30 @@ def collect_datasets(input_dir: Path) -> List[dict]:
             "n_regions": n_regions,
             "n_quantiles": n_quantiles,
             "flexdamage_version": written_by,
+            "temperature_reference_period": period,
         })
 
     versions = sorted({str(d["flexdamage_version"]) for d in datasets})
     if len(versions) > 1:
         raise ValueError(f"Datasets were written by different versions: {', '.join(versions)}")
 
+    periods = sorted({d["temperature_reference_period"] for d in datasets})
+    if len(periods) > 1:
+        raise ValueError(f"Datasets have different temperature reference periods: {periods}")
+
     return datasets
+
+
+def reference_period(datasets: List[dict]) -> Tuple[int, int]:
+    """Return the temperature reference period of the datasets, 1986 to 2005 if there are none."""
+    if not datasets:
+        return (1986, 2005)
+    return datasets[0]["temperature_reference_period"]
 
 
 def generate_readme(version: str, datasets: List[dict]) -> str:
     """Generate README.md content (pure ASCII only, no Unicode)."""
+    period_start, period_end = reference_period(datasets)
 
     return f"""# Flexible Damage Function Parameters for Climate Impact Assessment
 
@@ -328,7 +346,7 @@ adaptation. The damage function takes the form:
 
     D_it = (alpha_i * T_t + beta_i * T_t^2) * Y_it^gamma
 
-where T is global mean temperature anomaly relative to the 1986 to 2005 climatology (degrees C),
+where T is global mean temperature anomaly relative to the {period_start} to {period_end} climatology (degrees C),
 Y is GDP per capita, and gamma is the income elasticity. Parameters are
 provided at impact region and country resolution with 19 gamma quantiles
 per region for uncertainty propagation.
@@ -496,6 +514,7 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
         by_sub.setdefault(d["subsector"], {})[d["resolution"]] = d
 
     notes_text = "\n".join(f"- {n}" for n in config["notes"]) or "- See per-(sub, resolution) metadata.json for run details"
+    period_start, period_end = reference_period(sector_datasets)
     ex_sub = sorted(by_sub)[0]  # an arbitrary subsector for the usage example
 
     return f"""# {sector.title()}: flexible damage function parameters
@@ -517,7 +536,7 @@ D(T, Y) = (alpha * T + beta * T^2) * Y^gamma
 | Symbol | Meaning | Units |
 |--------|---------|-------|
 | D      | outcome | as above |
-| T      | global mean temperature anomaly | degrees Celsius vs 1986-2005 climatology |
+| T      | global mean temperature anomaly | degrees Celsius vs {period_start}-{period_end} climatology |
 | Y      | GDP per capita | 2005 USD PPP per capita |
 | alpha  | linear coefficient | outcome-units / degC |
 | beta   | quadratic coefficient | outcome-units / degC^2 |
@@ -783,8 +802,9 @@ def zip_is_fresh(zip_path: Path, datasets: List[dict]) -> bool:
     return not any(p.stat().st_mtime > zip_mtime for p in inputs)
 
 
-def build_zenodo_metadata(version: str, readme_content: str) -> dict:
+def build_zenodo_metadata(version: str, readme_content: str, datasets: List[dict]) -> dict:
     """Build Zenodo deposit metadata."""
+    period_start, period_end = reference_period(datasets)
 
     description = (
         "Region-specific damage function parameters estimated from projected "
@@ -792,7 +812,7 @@ def build_zenodo_metadata(version: str, readme_content: str) -> dict:
         "each region, with globally common income elasticities capturing the "
         "benefits of income-driven adaptation. The damage function takes the "
         "form D_it = (alpha_i * T_t + beta_i * T_t^2) * Y_it^gamma, where T "
-        "is global mean temperature anomaly relative to the 1986 to 2005 climatology (degrees C), "
+        f"is global mean temperature anomaly relative to the {period_start} to {period_end} climatology (degrees C), "
         "Y is GDP per capita, and gamma is the income elasticity. Parameters "
         "are provided at impact region and country resolution with 19 gamma "
         "quantiles per region for uncertainty propagation."
@@ -1169,7 +1189,7 @@ Examples:
         api_url = get_api_url(args.sandbox)
         token = get_token(args.sandbox)
 
-        zenodo_metadata = build_zenodo_metadata(args.version, readme_content)
+        zenodo_metadata = build_zenodo_metadata(args.version, readme_content, datasets)
 
         if args.new_version_of:
             logger.info(f"Creating NEW VERSION of existing record {args.new_version_of}...")

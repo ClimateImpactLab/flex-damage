@@ -8,6 +8,7 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 import pytest
+import yaml
 
 from flexdamage import FlexDamagePipeline, load_config
 from flexdamage.export.parameters import PARAMETER_COLUMNS, export_parameters
@@ -166,3 +167,83 @@ class TestPipeline:
             export_parameters(regional, global_results, config)
 
         assert not (temp_dir / "test__synthetic__regional_parameters.csv").exists()
+
+    def test_pipeline_metadata_records_inputs(self, test_config, test_config_path, temp_dir):
+        """Test that the metadata records the input file, its columns and the run settings."""
+        pipeline = FlexDamagePipeline(test_config_path)
+        pipeline.config.estimation.gamma.include_sign_in_fe = False
+        pipeline.config.estimation.regional.ridge_lambda = 1e-6
+        summary = pipeline.run()
+
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+
+        assert metadata["data"] == {
+            "source": test_config["data"]["source"],
+            "columns": {
+                "y": "log_yield_impact",
+                "temperature": "temperature_anomaly",
+                "income": "gdppc",
+                "weight": "pop",
+                "scenario_columns": ["rcp", "ssp"],
+            },
+            "income_is_log": False,
+            "collapse_mc": None,
+            "temperature_reference_period": [1986, 2005],
+        }
+        assert metadata["estimation"]["trim_percentile"] == 0.0
+        assert metadata["estimation"]["include_sign_in_fe"] is False
+        assert metadata["estimation"]["gamma_backend"] == "pyfixest"
+        assert metadata["estimation"]["ridge_lambda"] == 1e-6
+
+    @pytest.mark.parametrize("collapse_mc", [True, False])
+    def test_pipeline_metadata_records_collapse_mc(self, test_config, temp_dir, collapse_mc):
+        """Test that the metadata has collapse_mc as the config sets it."""
+        test_config["data"]["collapse_mc"] = collapse_mc
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+
+        assert metadata["data"]["collapse_mc"] is collapse_mc
+
+    def test_pipeline_metadata_records_backend_that_ran(self, test_config_path, monkeypatch):
+        """Test that the metadata names the backend that ran, not the one the config asks for."""
+        def fail(*args):
+            raise RuntimeError("R is not available")
+
+        monkeypatch.setattr("flexdamage.estimation.gamma._estimate_gamma_fixest_r", fail)
+        pipeline = FlexDamagePipeline(test_config_path)
+        pipeline.config.estimation.gamma.backend = "fixest"
+        summary = pipeline.run()
+
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+
+        assert metadata["estimation"]["gamma_backend"] == "pyfixest"
+
+    def test_config_refuses_reference_period_out_of_order(self, test_config, temp_dir):
+        """Test that a temperature reference period that ends before it starts is refused."""
+        test_config["data"]["temperature_reference_period"] = [2010, 2001]
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+
+        with pytest.raises(ValueError, match="first year, last year"):
+            load_config(config_path)
+
+    @pytest.mark.parametrize(
+        "period, text", [(None, "1986 to 2005"), ([2001, 2010], "2001 to 2010")]
+    )
+    def test_pipeline_names_temperature_reference_period(self, test_config, temp_dir, period, text):
+        """Test that the README and the metadata name the reference period of the config."""
+        if period:
+            test_config["data"]["temperature_reference_period"] = period
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        pipeline = FlexDamagePipeline(config_path)
+        summary = pipeline.run()
+
+        readme = (temp_dir / "test__synthetic__README.md").read_text()
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+
+        assert f"relative to the {text} climatology" in readme
+        assert metadata["data"]["temperature_reference_period"] == (period or [1986, 2005])
