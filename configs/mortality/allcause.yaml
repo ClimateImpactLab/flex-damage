@@ -1,46 +1,29 @@
-# =============================================================================
-# FlexDamage v3 - Mortality All-Cause Configuration
-# =============================================================================
-# Data: Aggregated mortality data (averaged over batch and GCM dimensions)
-# ~17.6M observations per SSP, 5 SSPs × 2 RCPs × 2 models × 90 years × 24k regions
-# Constraint: β ≥ 0 (convexity - mortality increases with warming, accelerating)
-#
-# The mortality damage function is:
-#   M(T) = (α·T + β·T²) · Y^γ
-#
-# where:
-#   - α: linear temperature sensitivity
-#   - β: quadratic curvature (constrained ≥ 0 for convexity)
-#   - γ: income elasticity (fitted globally)
-#   - Y: GDP per capita
-#   - T: temperature anomaly (°C)
-#
-# Reference: Carleton et al. (2022), "Valuing the Global Mortality Consequences
-#            of Climate Change Accounting for Adaptation Costs and Benefits"
+# All-cause mortality, physical, by impact region. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: mortality_allcause_ir
-  description: "All-cause mortality response estimation - Impact Region resolution"
+  name: mortality_allcause
+  description: "All-cause mortality, physical layer, impact region resolution"
 
 sector:
   name: mortality
   subsector: allcause
-  units: "deaths_per_100k"
-  units_description: "Excess all-cause all-age deaths per 100,000 person-years attributable to climate change (full adaptation including adaptation costs); computed as main.rebased + costs/100k - histclim.rebased, where rebased uses the 2005 baseline."
-  source_variable: "rebased + costs/100k - histclim.rebased"
-  source_nc4_main: "Agespec_interaction_response-combined-aggregated.nc4"
-  source_nc4_hist: "Agespec_interaction_response-combined-histclim-aggregated.nc4"
-  methodology_ref: "Carleton et al. (2022) QJE; CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
+  layer: physical
+  units: "deaths per person per year"
+  units_description: "Excess all-cause all-age deaths per person per year attributable to climate change, with full adaptation and the upper bound of the adaptation costs."
+  methodology_ref: "Carleton et al. (2022) QJE. CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
   adaptation: with_costs
 
 data:
-  # Source: pre-aggregated parquet from build_mortality_input.py
-  source: /project/cil/home_dirs/scadavidsanchez/projects/flex-damages-data/mortality/allcause/ir/mortality_aggregated.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/mortality/physical/ir/mortality_ir_weighted_20261215-1902.parquet
   format: parquet
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
 
   columns:
-    y: adjusted_mortality
-    temperature: temperature_anomaly
+    y: adjusted_mortality_ub
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
@@ -57,27 +40,29 @@ estimation:
 
   gamma:
     method: fixed_effects
+    dependent: log_abs
+    backend: pyfixest
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
+    bounds:
+      class: physical
 
   regional:
     min_observations: 10
     ridge_lambda: 1.0e-8
 
-  # KEY DIFFERENCE from agriculture:
-  # Mortality uses beta >= 0 (convexity constraint)
-  # This means damages ACCELERATE with warming (U-shaped response)
   constraints:
     - parameter: beta
       type: min
       value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/results/mortality/allcause
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/parameters
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
 
 execution:
   workers: 0

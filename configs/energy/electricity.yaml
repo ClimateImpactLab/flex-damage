@@ -1,31 +1,29 @@
-# =============================================================================
-# FlexDamage v3 - Energy Electricity Configuration
-# =============================================================================
-# Constraint: beta >= 0 (convexity). Electricity use rises with warming (AC),
-# accelerating with temperature.
+# Energy, electricity, physical, by impact region. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: energy_electricity_ir
-  description: "Electricity-only energy damages - Impact Region resolution"
+  name: energy_electricity
+  description: "Energy, electricity, physical layer, impact region resolution"
 
 sector:
   name: energy
   subsector: electricity
-  units: "kWh_per_capita"
-  units_description: "kWh per capita, rebased to 2005 baseline (positive = more electricity consumed)"
-  adaptation: fulladapt
-  source_variable: "rebased (electricity main - histclim)"
-  source_nc4_main: "FD_FGLS_inter_OTHERIND_electricity_TINV_clim.nc4"
-  source_nc4_hist: "FD_FGLS_inter_OTHERIND_electricity_TINV_clim-histclim.nc4"
+  layer: physical
+  units: "kWh per person per year"
+  units_description: "Change in energy consumption per person (electricity) attributable to climate change. Positive is more energy consumed."
   methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
+  adaptation: fulladapt
 
 data:
-  source: /scratch/midway3/cadavidsanchez/flex-damages/energy/full/energy_aggregated_full.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/energy/physical/ir/energy_ir_weighted_20261215-1906.parquet
   format: parquet
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
 
   columns:
     y: energy_electricity
-    temperature: temperature_anomaly
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
@@ -42,11 +40,15 @@ estimation:
 
   gamma:
     method: fixed_effects
+    dependent: log_abs
+    backend: pyfixest
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
+    bounds:
+      class: open
 
   regional:
     min_observations: 10
@@ -58,9 +60,10 @@ estimation:
       value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/results/energy/electricity
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/parameters
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
 
 execution:
   workers: 0
-  memory_limit_gb: 100
+  memory_limit_gb: 200

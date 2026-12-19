@@ -28,6 +28,7 @@ nav:
   - Home: index.md
   - Methodology: methodology.md
   - Units & sources: units.md
+  - Inputs: inputs.md
   - Parameters: parameters.md
   - Pipeline: pipeline.md
   - Reports: reports.md

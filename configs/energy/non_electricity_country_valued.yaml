@@ -1,0 +1,70 @@
+# Energy, other fuels, valued, by country. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
+
+run:
+  name: energy_non_electricity_country_valued
+  description: "Energy, other fuels, valued layer, country resolution"
+
+sector:
+  name: energy
+  subsector: non_electricity_country
+  layer: valued
+  units: "dollars per person per year"
+  units_description: "Change in spending on energy per person (other fuels) attributable to climate change, at prices that grow 1.4 percent a year. The currency year of the prices is not established."
+  methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
+  adaptation: fulladapt
+  resolution: country
+
+data:
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/energy/valued/country/energy_valued_country_weighted_20261216-0240.parquet
+  format: parquet
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
+
+  columns:
+    y: valued_non_electricity
+    temperature: temperature_anomaly_2001_2010
+    income: gdppc
+    weight: pop
+    region: region
+    year: year
+    sdev: null
+    scenario_columns:
+      - rcp
+      - ssp
+
+  income_is_log: false
+
+estimation:
+  formula: "alpha * T + beta * T**2"
+
+  gamma:
+    method: fixed_effects
+    dependent: log_abs
+    backend: pyfixest
+    temperature_bins: 0.5
+    cluster_se: true
+    include_sign_in_fe: true
+    n_quantiles: 19
+    trim_percentile: 0.05
+    bounds:
+      class: monetary
+
+  regional:
+    min_observations: 5
+    ridge_lambda: 1.0e-8
+
+  constraints:
+    - parameter: beta
+      type: min
+      value: 0
+
+output:
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
+
+execution:
+  workers: 0
+  memory_limit_gb: 200

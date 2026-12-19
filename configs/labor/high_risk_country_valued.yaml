@@ -1,0 +1,71 @@
+# Labor, high-risk workers, valued, by country. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
+
+run:
+  name: labor_high_risk_country_valued
+  description: "Labor, high-risk workers, valued layer, country resolution"
+
+sector:
+  name: labor
+  subsector: high_risk_country
+  layer: valued
+  units: "2005 PPP USD per person per year"
+  units_description: "Value of the change in productive time of high-risk workers attributable to climate change, in 2005 PPP USD per person per year."
+  methodology_ref: "The art of rebasing and histclim (CIL, 2020), Section 2.3.1 and Addendum Section 4"
+  adaptation: fulladapt
+  resolution: country
+
+data:
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/labor/valued/country/labor_country_weighted.parquet
+  format: parquet
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
+
+  columns:
+    y: labor_high_risk_usd_per_person
+    temperature: temperature_anomaly_2001_2010
+    income: gdppc
+    weight: pop
+    region: region
+    year: year
+    sdev: null
+    scenario_columns:
+      - rcp
+      - ssp
+
+  income_is_log: false
+
+estimation:
+  formula: "alpha * T + beta * T**2"
+
+  gamma:
+    method: fixed_effects
+    dependent: log_abs
+    backend: pyfixest
+    fixed: 1.0
+    temperature_bins: 0.5
+    cluster_se: true
+    include_sign_in_fe: true
+    n_quantiles: 19
+    trim_percentile: 0.05
+    bounds:
+      class: monetary
+
+  regional:
+    min_observations: 5
+    ridge_lambda: 1.0e-8
+
+  constraints:
+    - parameter: beta
+      type: max
+      value: 0
+
+output:
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
+
+execution:
+  workers: 0
+  memory_limit_gb: 200

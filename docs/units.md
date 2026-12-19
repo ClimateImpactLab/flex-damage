@@ -23,7 +23,7 @@ where:
 
 | Sector | Subsector | Outcome units | Description |
 |--------|-----------|---------------|-------------|
-| mortality | allcause | `deaths_per_100k` | Excess all-cause all-age deaths per 100,000 person-years attributable to climate change (full adaptation including adaptation costs); rebased to 2005 baseline + costs/100k. |
+| mortality | allcause | deaths per person per year | Excess all-cause all-age deaths per person per year attributable to climate change, with full adaptation and the upper bound of the adaptation costs. |
 | labor | combined | `mins/worker/day` | Change in productive minutes per worker per day for all workers. Negative values indicate productivity loss; positive values indicate gain. |
 | labor | high_risk | `mins/worker/day` | Same as combined, for the high-heat-exposure worker subpopulation. |
 | labor | low_risk | `mins/worker/day` | Same as combined, for the low-heat-exposure worker subpopulation. |
@@ -31,6 +31,9 @@ where:
 | energy | electricity | `kWh_per_capita` | As above, electricity only. |
 | energy | non_electricity | `kWh_per_capita` | As above, non-electricity (e.g., natural gas, oil) only. |
 | agriculture | corn / rice / soy / sorghum / cassava / wheat_combined / wheat_spring / wheat_winter | `log_yield_change` | Log change in crop yield (kg/Ha, log scale): $\log(\text{yield}_{\text{climate}}) - \log(\text{yield}_{\text{histclim}})$. |
+
+The table gives the physical layer. The valued layer of each sector, in dollars per
+person, is described with the inputs of the release in [Inputs](inputs.md).
 
 Sign conventions:
 

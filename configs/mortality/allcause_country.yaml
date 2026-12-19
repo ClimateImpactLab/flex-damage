@@ -1,33 +1,30 @@
-# =============================================================================
-# FlexDamage v3 - Mortality All-Cause Country-Level Configuration
-# =============================================================================
-# Country-level analog of allcause.yaml. Identical estimation logic; only
-# differs in input parquet (country-aggregated) and output naming (subsector
-# tag is allcause_country).
+# All-cause mortality, physical, by country. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: mortality_allcause_country_ir
-  description: "All-cause mortality response estimation - Country resolution"
+  name: mortality_allcause_country
+  description: "All-cause mortality, physical layer, country resolution"
 
 sector:
   name: mortality
   subsector: allcause_country
-  units: "deaths_per_100k"
-  units_description: "Excess all-cause all-age deaths per 100,000 person-years attributable to climate change; country-level rows extracted from the projection system's 5716-region hierarchy file (deaths/100k is a rate so country-level value is well-defined under aggregation)."
+  layer: physical
+  units: "deaths per person per year"
+  units_description: "Excess all-cause all-age deaths per person per year attributable to climate change, with full adaptation and the upper bound of the adaptation costs."
+  methodology_ref: "Carleton et al. (2022) QJE. CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
   adaptation: with_costs
   resolution: country
 
-  source_variable: "rebased + costs/100k - histclim.rebased"
-  source_nc4_main: "Agespec_interaction_response-combined-aggregated.nc4"
-  source_nc4_hist: "Agespec_interaction_response-combined-histclim-aggregated.nc4"
-  methodology_ref: "Carleton et al. (2022) QJE; CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
 data:
-  source: /scratch/midway3/cadavidsanchez/flex-damages/mortality/country_full/mortality_aggregated_country_full.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/mortality/physical/country/means_physical.parquet
   format: parquet
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
 
   columns:
-    y: adjusted_mortality
-    temperature: temperature_anomaly
+    y: adjusted_mortality_ub_model_weighted
+    temperature: temperature_anomaly_2001_2010_model_weighted
     income: gdppc
     weight: pop
     region: region
@@ -44,17 +41,17 @@ estimation:
 
   gamma:
     method: fixed_effects
-    backend: fixest          # R fixest via subprocess; ~50-200x faster than pyfixest at scale
+    dependent: log_abs
+    backend: pyfixest
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
+    bounds:
+      class: physical
 
   regional:
-    # Lower threshold than IR config: country-level samples are smaller per
-    # region (90 years * ~7 scenarios = ~600 obs vs IR's similar but with
-    # bigger noise). Keep min_observations >= 1 to drop only empty regions.
     min_observations: 5
     ridge_lambda: 1.0e-8
 
@@ -64,9 +61,10 @@ estimation:
       value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/results/mortality/allcause_country
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/parameters
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
 
 execution:
   workers: 0
-  memory_limit_gb: 30
+  memory_limit_gb: 200

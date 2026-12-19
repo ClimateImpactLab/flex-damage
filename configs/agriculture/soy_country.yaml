@@ -1,33 +1,30 @@
-# =============================================================================
-# FlexDamage v3 - agriculture soy_country Country-Level Configuration
-# =============================================================================
-# Country-resolution analog of soy.yaml. Same estimation logic,
-# different input parquet (country-aggregated) and output naming.
+# Soy, physical, by country. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: agriculture_soy_country_ir
-  description: "agriculture soy response estimation - Country resolution"
+  name: agriculture_soy_country
+  description: "Soy, physical layer, country resolution"
 
 sector:
   name: agriculture
   subsector: soy_country
-  units: "log_yield_change"
-  units_description: "Log change in soy yield (kg/Ha, log scale): country-level rows extracted from the projection system's 5716-region hierarchy aggregated.nc4 file (1% winsorization variant); log_yield_impact = main.rebased - histclim.rebased."
-  adaptation: fulladapt
+  layer: physical
+  units: "log change in yield"
+  units_description: "Log change in yield (soy) attributable to climate change. Negative is a loss."
+  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
+  adaptation: na
   resolution: country
 
-  source_variable: "rebased (log kg/Ha)"
-  source_nc4_main: "soy-<DDMMYY>-aggregated.nc4 (DDMMYY: 110221=cassava, 160221=corn/rice/soy/sorghum, 280823=wheat*)"
-  source_nc4_hist: "soy-<DDMMYY>-histclim-aggregated.nc4"
-  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1; agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
 data:
-  source: /scratch/midway3/cadavidsanchez/flex-damages/agriculture/country_keepmc_full/agriculture_soy_aggregated_country_keepmc_full.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/soy_country_weighted.parquet
   format: parquet
-  collapse_mc: false   # default: keep all MC draws
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
 
   columns:
     y: log_yield_impact
-    temperature: temperature_anomaly
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
@@ -44,12 +41,15 @@ estimation:
 
   gamma:
     method: fixed_effects
-    backend: fixest        # R fixest (50-200x faster on big keep-MC datasets)
+    dependent: log_abs
+    backend: pyfixest
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
+    bounds:
+      class: physical
 
   regional:
     min_observations: 5
@@ -61,9 +61,10 @@ estimation:
       value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/results/agriculture/soy_country
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/parameters
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
 
 execution:
   workers: 0
-  memory_limit_gb: 60
+  memory_limit_gb: 200

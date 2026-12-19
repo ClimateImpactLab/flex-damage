@@ -1,46 +1,35 @@
-# =============================================================================
-# FlexDamage v3 - Agriculture Value (combined crops, main_spec) Configuration
-# =============================================================================
-# Data: aggregated (across 6 crops) welfare cost from the agval main_spec
-# Monte Carlo output. Already CC-vs-counterfactual (no histclim subtraction
-# needed upstream). Variable name: wc_no_reallocation.
-#
-# Sign: negative = welfare loss (paper's DeltaWelfare convention).
-# Note: published partial-SCC tables flip the sign (positive = damage) for
-# SCC tables; keep DeltaWelfare convention in estimation and document.
-#
-# Constraint: beta <= 0 (concavity). Grounded in empirical Fig 3D from the
-# paper: quadratic in DeltaGMST with losses accelerating at higher warming.
+# Agriculture, valued, by impact region. Release 2.0.0.
+# The input holds scenario means weighted by climate model, with temperature
+# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: agriculture_value_combined_main_spec_ir
-  description: "Agriculture welfare cost (all crops, main_spec) - Impact Region resolution"
+  name: agriculture_value_combined_main_spec
+  description: "Agriculture, valued layer, impact region resolution"
 
 sector:
   name: agriculture_value
   subsector: combined_main_spec
-  units: "monetary"
-  units_description: "Fraction of regional GDP (DeltaWelfare / (gdppc * pop), where DeltaWelfare = DeltaCS + DeltaPS per paper Eq. K.1); negative = welfare loss"
+  layer: valued
+  units: "dollars per person per year"
+  units_description: "Change in welfare from agriculture (six crops) attributable to climate change, in dollars per person per year. Negative is a loss. Fitted on SSP2 and SSP3. SSP4 is left out because its valuation in the source data is not usable."
+  methodology_ref: "Agriculture main_spec (epsilon_S=0.1, epsilon_D=-0.04, trading-partner markets, ag-share GDP + 10% topcode, varietal switching, CO2 fert on, full adaptation). headline scenario for Tables S15/S16, Fig 3D"
   adaptation: fulladapt
-  source_variable: "wc_no_reallocation"
-  source_nc4_main: "disaggregated_damages.nc4"
-  methodology_ref: "Agriculture main_spec (epsilon_S=0.1, epsilon_D=-0.04, trading-partner markets, ag-share GDP + 10% topcode, varietal switching, CO2 fert on, full adaptation); headline scenario for Tables S15/S16, Fig 3D"
-  spec_notes: "wc = welfare cost, no_reallocation means no intra-sector reallocation of factors; disaggregation=True in raw file but wc_no_reallocation is the across-crop aggregate. Markets: raw NC4 market_level='trading_partners'; 98.9% of impact regions trade as their own country, but real exceptions exist (small territories folded into partner groups, e.g. ABW->USA, ALA->FIN)."
-  source_crops: [rice, sorghum, cassava, soy, maize, wheat]
-  source_provenance: "Raw NC4 global attributes (identical across sims): per-crop MC inputs winsorized at 1% (filepaths montecarlo/<crop>-2025_1pct_winsorization); censoring_type=max_GAEZ_prediction; CO2_fertilization=True; disaggregation=True (market-level damages disaggregated to impact regions); agval repo commit 8cbc940"
 
 data:
-  source: /scratch/midway3/cadavidsanchez/flex-damages/agval/full/agval_aggregated_full.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture_value/valued/ir/ir_weighted_main.parquet
   format: parquet
+  collapse_mc: true
+  temperature_reference_period: [2001, 2010]
 
   columns:
-    y: wc_no_reallocation
-    temperature: temperature_anomaly
+    y: damages_per_person
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
     year: year
     sdev: null
+    cluster: trading_group
     scenario_columns:
       - rcp
       - ssp
@@ -52,27 +41,30 @@ estimation:
 
   gamma:
     method: fixed_effects
+    dependent: log_abs
+    backend: pyfixest
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
+    bounds:
+      class: monetary
 
   regional:
     min_observations: 10
     ridge_lambda: 1.0e-8
 
-  # beta <= 0 (concavity). Losses accelerate at higher warming (convex loss
-  # curve = concave welfare curve under DeltaWelfare sign convention).
   constraints:
     - parameter: beta
       type: max
       value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/results/agriculture_value/combined_main_spec
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/parameters
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  quantile_column: true
 
 execution:
   workers: 0
-  memory_limit_gb: 100
+  memory_limit_gb: 200
