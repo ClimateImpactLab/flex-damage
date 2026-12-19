@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 # =============================================================================
@@ -71,7 +71,7 @@ class ColumnMapping(BaseModel):
     Maps source column names to standard internal names.
 
     After standardize.py, all data has these fixed columns:
-    region, year, y, T, log_income, w, sdev, scenario, y_sign
+    region, year, y, T, log_income, w, sdev, scenario, y_sign, cluster, T_comparison
     """
 
     # Required columns
@@ -85,6 +85,14 @@ class ColumnMapping(BaseModel):
     # Optional columns
     sdev: Optional[str] = Field(
         None, description="MC standard deviation column (NULL if unavailable)"
+    )
+    cluster: Optional[str] = Field(
+        None, description="Column to cluster the gamma standard error by (NULL if unavailable)"
+    )
+    comparison_temperature: Optional[str] = Field(
+        None,
+        description="Temperature anomaly column relative to another reference period, "
+                    "for a second gamma fit (NULL if unavailable)",
     )
 
     # Scenario handling: combine multiple columns into single "scenario" string
@@ -118,6 +126,12 @@ class DataSettings(BaseModel):
                     "It is written to the output files and must match the input",
     )
 
+    comparison_temperature_reference_period: Optional[Tuple[int, int]] = Field(
+        None,
+        description="First and last year of the period the comparison temperature column "
+                    "is relative to",
+    )
+
     # Optional external socioeconomic data
     socioeconomic_source: Optional[str] = Field(
         None,
@@ -137,6 +151,13 @@ class DataSettings(BaseModel):
         start, end = self.temperature_reference_period
         if start > end:
             raise ValueError("temperature_reference_period must be [first year, last year]")
+        period = self.comparison_temperature_reference_period
+        if (self.columns.comparison_temperature is None) != (period is None):
+            raise ValueError("comparison_temperature and its reference period go together")
+        if period is not None and period[0] > period[1]:
+            raise ValueError(
+                "comparison_temperature_reference_period must be [first year, last year]"
+            )
         return self
 
 
@@ -145,12 +166,37 @@ class DataSettings(BaseModel):
 # =============================================================================
 
 
+class GammaBounds(BaseModel):
+    """Expected range of gamma, given the unit class of the outcome."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    unit_class: Optional[Literal["physical", "monetary", "open"]] = Field(
+        None,
+        alias="class",
+        description="Unit class of the outcome: physical (gamma expected below 0), "
+                    "monetary (between 0 and 1) or open (no expected range)",
+    )
+
+
 class GammaSettings(BaseModel):
     """Gamma (income elasticity) estimation settings."""
 
     method: Literal["fixed_effects", "ols"] = Field(
         "fixed_effects",
         description="Estimation method: fixed_effects (R reference) or simple ols",
+    )
+
+    dependent: Literal["levels", "log_abs"] = Field(
+        "levels",
+        description="Dependent variable: the outcome in levels, or the log of its absolute value. "
+                    "With log_abs gamma is an elasticity and rows with a zero outcome are dropped",
+    )
+
+    fixed: Optional[float] = Field(
+        None,
+        description="Gamma to use in the regional step in place of the fitted one, "
+                    "which is still reported",
     )
 
     backend: Literal["pyfixest", "fixest"] = Field(
@@ -163,11 +209,6 @@ class GammaSettings(BaseModel):
         0.5,
         gt=0,
         description="Temperature bin width for FE groups (°C)",
-    )
-
-    robust_se: bool = Field(
-        True,
-        description="Use HC0 heteroskedasticity-robust standard errors",
     )
 
     cluster_se: bool = Field(
@@ -192,6 +233,16 @@ class GammaSettings(BaseModel):
         lt=1.0,
         description="Trim bottom X% of |y| values before estimation",
     )
+
+    bounds: GammaBounds = Field(default_factory=GammaBounds)
+
+    @model_validator(mode="after")
+    def validate_dependent(self) -> "GammaSettings":
+        if self.dependent == "log_abs" and not self.include_sign_in_fe:
+            raise ValueError("dependent 'log_abs' requires include_sign_in_fe")
+        if self.bounds.unit_class is not None and self.dependent != "log_abs":
+            raise ValueError("bounds.class requires dependent 'log_abs'")
+        return self
 
 
 class RegionalSettings(BaseModel):

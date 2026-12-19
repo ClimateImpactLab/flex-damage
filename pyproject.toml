@@ -32,7 +32,6 @@ classifiers = [
 ]
 dependencies = [
     "duckdb>=1.0.0",
-    "linearmodels>=6.0.0",
     "numpy>=1.24.0",
     "pandas>=2.0.0",
     "pyarrow>=14.0.0",

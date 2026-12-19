@@ -4,6 +4,7 @@ Tests for build module (readers and standardize).
 
 import pandas as pd
 import pytest
+import yaml
 
 from flexdamage.build.readers import detect_format, read_csv, read_source
 from flexdamage.build.standardize import standardize
@@ -54,6 +55,33 @@ class TestStandardize:
         required = ["region", "year", "y", "T", "log_income", "w", "sdev", "scenario", "y_sign"]
         for col in required:
             assert col in df.columns, f"Missing column: {col}"
+
+    def test_standardize_optional_columns(self, test_config, synthetic_data, temp_dir):
+        """Test that the two optional columns are NULL unless the config maps them."""
+        config = load_config(self.write_config(test_config, temp_dir))
+        df = pd.read_parquet(standardize(config, temp_dir / "standardized.parquet"))
+
+        assert df["cluster"].isna().all()
+        assert df["T_comparison"].isna().all()
+
+        synthetic_data["group"] = synthetic_data["region"]
+        synthetic_data["temperature_other"] = synthetic_data["temperature_anomaly"] - 0.25
+        synthetic_data.to_csv(test_config["data"]["source"], index=False)
+        test_config["data"]["columns"]["cluster"] = "group"
+        test_config["data"]["columns"]["comparison_temperature"] = "temperature_other"
+        test_config["data"]["comparison_temperature_reference_period"] = [1986, 2005]
+        config = load_config(self.write_config(test_config, temp_dir))
+        df = pd.read_parquet(standardize(config, temp_dir / "standardized.parquet"))
+
+        assert (df["cluster"] == df["region"]).all()
+        assert (df["T_comparison"] - df["T"]).round(10).eq(-0.25).all()
+
+    @staticmethod
+    def write_config(test_config, temp_dir):
+        """Write a config dict to YAML and return its path."""
+        path = temp_dir / "build_config.yaml"
+        path.write_text(yaml.dump(test_config))
+        return path
 
     def test_standardize_removes_nulls(self, test_config_path, temp_dir):
         """Test that standardize removes NULL values."""
