@@ -1,0 +1,77 @@
+# All-cause mortality, valued, by country on every draw. Release 2.0.0.
+# The input holds one row per Monte Carlo draw (batch and climate model), with the temperature
+# of its own climate model relative to 2001 to 2010. The table is not kept:
+# MANIFEST.json of the inputs folder says how it is built. Gamma is fixed at
+# the value of the same dataset fitted on means.
+
+run:
+  name: mortality_allcause_country_draws_valued
+  description: "All-cause mortality, valued layer, country resolution, fitted on every draw"
+
+sector:
+  name: mortality
+  subsector: allcause_country_draws
+  layer: valued
+  units: "2019 USD per person per year"
+  units_description: "Excess deaths and adaptation costs attributable to climate change, valued in 2019 USD per person per year (valuation vly, epa_scaled)."
+  methodology_ref: "Carleton et al. (2022) QJE. CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
+  adaptation: with_costs
+  resolution: country
+
+data:
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/mortality/valued/country_draws/mortality_valued_country_draws_20261211-0406.parquet
+  format: parquet
+  collapse_mc: false
+  temperature_reference_period: [2001, 2010]
+
+  columns:
+    y: damages_per_person
+    temperature: temperature_anomaly_2001_2010
+    income: gdppc
+    weight: pop
+    region: region
+    year: year
+    sdev: null
+    scenario_columns:
+      - rcp
+      - ssp
+
+  income_is_log: false
+
+estimation:
+  formula: "alpha * T + beta * T**2"
+
+  gamma:
+    method: fixed_effects
+    dependent: log_abs
+    backend: pyfixest
+    fixed: 0.3802274986504279
+    temperature_bins: 0.5
+    cluster_se: true
+    include_sign_in_fe: true
+    n_quantiles: 19
+    trim_percentile: 0.05
+    bounds:
+      class: monetary
+
+  regional:
+    min_observations: 5
+    ridge_lambda: 1.0e-8
+
+  # No constraint on the regional fit. The bound is the one of release 1.3.1
+  # for this sector. It is applied when the preset is bounds.
+  constraints:
+    preset: none
+    bounds:
+      - parameter: beta
+        type: min
+        value: 0
+
+output:
+  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
+  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/unconstrained
+  quantile_column: true
+
+execution:
+  workers: 0
+  memory_limit_gb: 60

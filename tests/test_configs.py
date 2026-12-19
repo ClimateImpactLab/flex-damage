@@ -25,6 +25,20 @@ def config_id(path):
     return str(path.relative_to(CONFIGS_DIR))
 
 
+def on_draws(config):
+    """True for a dataset by country fitted on every draw."""
+    return config.sector.subsector.endswith("_country_draws")
+
+
+def country_pairs():
+    """The configs by country fitted on every draw, each with the config of the same dataset on means."""
+    by_name = {load_config(path).output_filename_base: path for path in RELEASE_CONFIGS}
+    return [
+        (path, by_name.get(name.replace("_country_draws", "_country_means")))
+        for name, path in sorted(by_name.items()) if "_country_draws" in name
+    ]
+
+
 class TestConfigs:
     """Tests that every config loads and that the configs of the release are complete."""
 
@@ -45,7 +59,7 @@ class TestConfigs:
         """Test that the config reads its input from the folder of its layer and resolution."""
         config = load_config(path)
         sector = config.sector
-        resolution = sector.resolution or "ir"
+        resolution = "country_draws" if on_draws(config) else sector.resolution or "ir"
 
         folder = f"{INPUTS}/{sector.name}/{sector.layer}/{resolution}/"
         assert config.data.source.startswith(folder)
@@ -84,16 +98,17 @@ class TestConfigs:
         assert config.output.quantile_column is True
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
-    def test_release_config_fixes_gamma_only_for_labor_by_risk(self, path):
-        """Test that gamma is fixed for labor by risk group alone, at 0 or 1 by layer."""
+    def test_release_config_fixes_gamma_for_labor_by_risk_and_on_draws(self, path):
+        """Test that gamma is fixed for labor by risk group, at 0 or 1 by layer, and for the fits on draws."""
         config = load_config(path)
         sector = config.sector
         by_risk = sector.name == "labor" and sector.subsector.startswith(("high_risk", "low_risk"))
+        fixed = config.estimation.gamma.fixed
 
-        expected = None
         if by_risk:
-            expected = 1.0 if sector.layer == "valued" else 0.0
-        assert config.estimation.gamma.fixed == expected
+            assert fixed == (1.0 if sector.layer == "valued" else 0.0)
+        else:
+            assert (fixed is not None) == on_draws(config)
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_clusters_agriculture_valued(self, path):
@@ -102,6 +117,33 @@ class TestConfigs:
         valued_agriculture = config.sector.name == "agriculture_value"
 
         assert (config.data.columns.cluster is not None) == valued_agriculture
+
+    def test_country_datasets_come_on_means_and_on_draws(self):
+        """Test that every dataset by country has a config on means and one on every draw."""
+        names = [load_config(path).output_filename_base for path in RELEASE_CONFIGS]
+        by_country = [name for name in names if "_country" in name]
+        pairs = country_pairs()
+
+        assert len(pairs) == 23 and all(means is not None for _, means in pairs)
+        assert len(by_country) == 2 * len(pairs)
+
+    @pytest.mark.parametrize("draws_path, means_path", country_pairs(), ids=lambda p: config_id(p))
+    def test_draws_config_differs_from_means_config_in_the_rows_alone(self, draws_path, means_path):
+        """Test that a config on draws is its config on means with a row per draw and a fixed gamma."""
+        draws, means = load_config(draws_path), load_config(means_path)
+        columns, mean_columns = draws.data.columns, means.data.columns
+
+        assert draws.data.collapse_mc is False and means.data.collapse_mc is True
+        assert columns.y == mean_columns.y.replace("_model_weighted", "")
+        assert columns.temperature == mean_columns.temperature.replace("_model_weighted", "")
+        assert columns.scenario_columns == mean_columns.scenario_columns
+        assert columns.cluster == mean_columns.cluster
+        assert draws.sector.model_dump(exclude={"subsector"}) == means.sector.model_dump(exclude={"subsector"})
+        assert draws.estimation.constraints == means.estimation.constraints
+        assert draws.estimation.regional == means.estimation.regional
+        assert draws.estimation.gamma.model_dump(exclude={"fixed"}) == means.estimation.gamma.model_dump(
+            exclude={"fixed"}
+        )
 
     def test_mortality_is_per_person(self):
         """Test that the physical mortality configs give their unit per person."""
