@@ -2,6 +2,9 @@
 Tests for error term computation (rho, zeta, eta).
 """
 
+import json
+from pathlib import Path
+
 import duckdb
 import numpy as np
 import pandas as pd
@@ -57,6 +60,53 @@ def by_hand(temp_dir, regional, with_spread):
             "rsqr2": 1 - ssr / (error**2).sum(),
         })
     return pd.DataFrame(rows)
+
+
+def flatten_region(test_config, region="REG_C"):
+    """Set the outcome of one region to zero in every row of the test data."""
+    source = test_config["data"]["source"]
+    data = pd.read_csv(source)
+    data.loc[data["region"] == region, test_config["data"]["columns"]["y"]] = 0.0
+    data.to_csv(source, index=False)
+
+
+class TestNoVariation:
+    """Tests for a region whose outcome has no variation."""
+
+    def test_region_without_variation_has_rho_zero(self, test_config, temp_dir):
+        """Test that a region whose outcome is zero everywhere gets rho 0 and is marked."""
+        flatten_region(test_config)
+        _, errors = error_terms(test_config, temp_dir, sdev=None)
+        errors = errors.set_index("region")
+
+        assert errors["no_variation"].to_dict() == {"REG_A": False, "REG_B": False, "REG_C": True}
+        assert errors.loc["REG_C", ["rho", "zeta", "eta"]].tolist() == [0, 0, 0]
+        others = errors.loc[["REG_A", "REG_B"], "rho"]
+        assert np.isfinite(others).all() and (others != 0).all()
+
+    def test_default_data_has_no_region_without_variation(self, test_config, temp_dir):
+        """Test that no region of the test data is marked, and rho is as before."""
+        _, errors = error_terms(test_config, temp_dir)
+
+        assert not errors["no_variation"].any()
+        assert np.isfinite(errors["rho"]).all() and (errors["rho"] != 0).all()
+
+    @pytest.mark.parametrize("flat, expected", [(True, 1), (False, 0)])
+    def test_metadata_counts_regions_without_variation(self, test_config, temp_dir, flat, expected):
+        """Test that a run writes rho 0 for such a region and counts it in the metadata."""
+        if flat:
+            flatten_region(test_config)
+        test_config["data"]["columns"]["sdev"] = None
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+
+        df = pd.read_csv(summary["output_csv"])
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+
+        assert not df.drop(columns="region").isna().any().any()
+        assert (df.loc[df["region"] == "REG_C", "rho"] == 0).all() == flat
+        assert metadata["output_stats"]["n_no_variation_regions"] == expected
 
 
 class TestMemberSpread:

@@ -66,6 +66,8 @@ def compute_all_error_terms(
         - zeta : float - Temperature-dependent error scale
         - eta : float - Residual noise standard deviation
         - rsqr2 : float - R-squared of error model fit
+        - no_variation : bool - True where the outcome of the region has no
+          variation, so its residuals have no correlation and rho is 0
     """
     # Step 1: Write regional params to temp parquet (NEVER register DataFrame!)
     fd, params_path = tempfile.mkstemp(suffix=".parquet", prefix="flexdamage_params_")
@@ -211,6 +213,7 @@ def compute_all_error_terms(
                 SELECT
                     region,
                     CORR(resid, global_resid) AS rho,
+                    MAX(resid) - MIN(resid) AS resid_range,
                     COUNT(*) AS n,
                     SUM(T * total_error) AS sum_TE,
                     SUM(T * T) AS sum_TT,
@@ -222,9 +225,11 @@ def compute_all_error_terms(
                 GROUP BY region
                 HAVING COUNT(*) >= 3
             )
+            -- Residuals that do not vary have no correlation: rho is 0 there
             SELECT
                 region,
-                COALESCE(rho, 0) AS rho,
+                CASE WHEN resid_range = 0 THEN 0 ELSE COALESCE(rho, 0) END AS rho,
+                resid_range = 0 AS no_variation,
                 CASE WHEN sum_TT > 0 THEN sum_TE / sum_TT ELSE 0 END AS zeta,
                 n,
                 sum_EE,
@@ -265,6 +270,7 @@ def compute_all_error_terms(
             "zeta": zeta,
             "eta": eta,
             "rsqr2": rsqr2,
+            "no_variation": result["no_variation"].values.astype(bool),
         })
 
         # Every region needs its error terms, and each of them a number
