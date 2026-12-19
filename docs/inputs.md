@@ -55,7 +55,18 @@ outcome: `physical` for physical outcomes, `open` for physical energy and
 
 ## Results
 
-A run writes the result files of every dataset to one flat folder,
-`/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/`. The folder
-`parameters/` one level up holds the output of the run behind release 1.3.1
-and is not changed.
+The configs fit the regions without constraints and write the result files of
+every dataset to one flat folder,
+`/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/unconstrained/`. This is
+the main set of results of the release.
+
+A second set, in `v2.0.0/parameters/published/`, comes from the same configs
+with `estimation.constraints.preset` changed from `none` to `published`. That
+applies the bound each config lists, the one release 1.3.1 put on beta: at
+least 0 for mortality and energy, at most 0 for labor, agriculture and
+agriculture valued. The metadata of a dataset names its preset and its
+constraints. The gamma of a dataset is the same in both sets, since the
+constraints act on the regional fit alone.
+
+The folder `parameters/` one level up from `v2.0.0/` holds the output of the
+run behind release 1.3.1 and is not changed.

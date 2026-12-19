@@ -55,8 +55,9 @@ estimation:
 
 The constraints can also be a mapping with a preset. `published` takes the
 list above under `bounds` and fits as the list does. `none` fits every region
-by least squares. `custom` fits by least squares under rules, which can apply
-to all regions or to groups of them:
+by least squares. It can keep `bounds` too: they are not applied, and changing
+the preset to `published` fits the same config with them. `custom` fits by
+least squares under rules, which can apply to all regions or to groups of them:
 
 ```yaml
 estimation:

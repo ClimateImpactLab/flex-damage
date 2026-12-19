@@ -257,6 +257,22 @@ class TestConstrainedFit:
             scale = np.abs(published[column]).max() or 1.0
             assert np.abs(custom[column] - published[column]).max() <= 1e-8 * scale, column
 
+    @pytest.mark.parametrize("kind", ["min", "max"])
+    def test_bounds_kept_with_none_are_not_applied(self, test_config, temp_dir, kind):
+        """Test that bounds listed with the preset none are kept and change nothing."""
+        bounds = [{"parameter": "beta", "type": kind, "value": 0}]
+        kept_bounds = {"preset": "none", "bounds": bounds}
+        config = load_config(write_config(test_config, temp_dir, kept_bounds))
+        free = fit(test_config, temp_dir, {"preset": "none"})
+        kept = fit(test_config, temp_dir, {"preset": "none", "bounds": bounds})
+        applied = fit(test_config, temp_dir, {"preset": "published", "bounds": bounds})
+
+        assert [c.type for c in config.estimation.constraints.bounds] == [kind]
+        assert config.estimation.constraint_bounds == []
+        pd.testing.assert_frame_equal(kept, free)
+        pd.testing.assert_frame_equal(applied, fit(test_config, temp_dir, bounds))
+        assert applied["constrained"].any() and not kept["constrained"].any()
+
     def test_custom_monotone_rule_holds(self, test_config, temp_dir):
         """Test that a monotone rule holds over its range and leaves the other regions alone."""
         free = fit(test_config, temp_dir, {"preset": "none"})

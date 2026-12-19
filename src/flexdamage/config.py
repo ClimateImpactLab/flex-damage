@@ -370,7 +370,8 @@ class ConstraintRules(BaseModel):
     Constraints of the regional fit, with a preset.
 
     - published: bounds on a coefficient, applied as in the list form
-    - none: least squares, no constraint
+    - none: least squares, no constraint. Bounds can still be listed: they are
+      not applied, and the same config fits with them under published
     - custom: least squares under the rules, which can differ by region group
     """
 
@@ -378,7 +379,8 @@ class ConstraintRules(BaseModel):
 
     preset: Literal["published", "none", "custom"] = Field(..., description="Kind of fit")
     bounds: List[Constraint] = Field(
-        default_factory=list, description="Bounds of the published preset"
+        default_factory=list,
+        description="Bounds of the published preset, kept and not applied with none",
     )
     rules: List[ConstraintRule] = Field(
         default_factory=list, description="Rules of the custom preset"
@@ -389,7 +391,7 @@ class ConstraintRules(BaseModel):
 
     @model_validator(mode="after")
     def validate_preset(self) -> "ConstraintRules":
-        if self.preset != "published" and self.bounds:
+        if self.preset == "custom" and self.bounds:
             raise ValueError(f"Preset '{self.preset}' takes no 'bounds'")
         if self.preset != "custom" and (self.rules or self.region_groups):
             raise ValueError(f"Preset '{self.preset}' takes no 'rules' or 'region_groups'")
@@ -428,7 +430,7 @@ class EstimationSettings(BaseModel):
     def constraint_bounds(self) -> List[Constraint]:
         """Bounds on a coefficient that the published fit applies."""
         if isinstance(self.constraints, ConstraintRules):
-            return self.constraints.bounds
+            return self.constraints.bounds if self.constraints.preset == "published" else []
         return self.constraints
 
 
