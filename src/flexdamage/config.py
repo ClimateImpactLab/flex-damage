@@ -467,7 +467,8 @@ class ExecutionSettings(BaseModel):
     memory_limit_gb: float = Field(
         200.0,
         gt=0,
-        description="Total memory limit in GB",
+        description="Total memory limit in GB, capped at the memory of the Slurm job when "
+        "there is one. DuckDB gets three quarters of it and spills to disk beyond",
     )
 
     memory_per_worker_gb: float = Field(

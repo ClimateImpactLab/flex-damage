@@ -71,4 +71,4 @@ output:
 
 execution:
   workers: 0
-  memory_limit_gb: 200
+  memory_limit_gb: 60

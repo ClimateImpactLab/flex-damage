@@ -3,9 +3,44 @@ Utility functions for FlexDamage.
 """
 
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Optional
+
+# Share of the memory limit that DuckDB gets, the rest is for Python
+DUCKDB_SHARE = 0.75
+
+
+def job_memory_gb() -> Optional[float]:
+    """Return the memory of the Slurm job in GB, or None outside a job."""
+    per_node = os.environ.get("SLURM_MEM_PER_NODE")
+    per_cpu = os.environ.get("SLURM_MEM_PER_CPU")
+    cpus = os.environ.get("SLURM_CPUS_ON_NODE")
+    try:
+        if per_node:
+            return float(per_node) / 1024
+        if per_cpu and cpus:
+            return float(per_cpu) * float(cpus) / 1024
+    except ValueError:
+        return None
+    return None
+
+
+def memory_limit_gb(configured: float) -> float:
+    """Return the configured memory limit in GB, capped at the memory of the Slurm job."""
+    job = job_memory_gb()
+    return min(configured, job) if job else configured
+
+
+def limit_duckdb_memory(con, configured: float) -> float:
+    """
+    Give a DuckDB connection its share of the memory limit, so that it spills
+    to disk before the process goes past the limit. Returns the GB it set.
+    """
+    share = DUCKDB_SHARE * memory_limit_gb(configured)
+    con.execute(f"SET memory_limit = '{share:.1f}GB'")
+    return share
 
 
 def setup_logging(
