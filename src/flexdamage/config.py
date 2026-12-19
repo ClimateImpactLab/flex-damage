@@ -370,7 +370,9 @@ class ConstraintRules(BaseModel):
     Constraints of the regional fit, with a preset.
 
     - bounds: the bounds listed on a coefficient, applied as in the list form
-    - none: least squares in each region, no constraint
+    - none: least squares in each region, no constraint. Bounds can still be
+      listed: they are not applied, and the same config fits with them under
+      bounds
     - rules: least squares under the rules, which can differ by region group
     """
 
@@ -378,7 +380,8 @@ class ConstraintRules(BaseModel):
 
     preset: Literal["bounds", "none", "rules"] = Field(..., description="Kind of fit")
     bounds: List[Constraint] = Field(
-        default_factory=list, description="Bounds of the bounds preset"
+        default_factory=list,
+        description="Bounds of the bounds preset, kept and not applied with none",
     )
     rules: List[ConstraintRule] = Field(
         default_factory=list, description="Rules of the rules preset"
@@ -389,7 +392,7 @@ class ConstraintRules(BaseModel):
 
     @model_validator(mode="after")
     def validate_preset(self) -> "ConstraintRules":
-        if self.preset != "bounds" and self.bounds:
+        if self.preset == "rules" and self.bounds:
             raise ValueError(f"Preset '{self.preset}' takes no 'bounds'")
         if self.preset != "rules" and (self.rules or self.region_groups):
             raise ValueError(f"Preset '{self.preset}' takes no 'rules' or 'region_groups'")
@@ -428,7 +431,7 @@ class EstimationSettings(BaseModel):
     def constraint_bounds(self) -> List[Constraint]:
         """Bounds on a coefficient that the bounds preset applies."""
         if isinstance(self.constraints, ConstraintRules):
-            return self.constraints.bounds
+            return self.constraints.bounds if self.constraints.preset == "bounds" else []
         return self.constraints
 
 

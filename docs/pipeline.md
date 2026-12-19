@@ -60,8 +60,10 @@ The constraints can also be a mapping with a preset:
   release 1.3.1).
 - `rules` applies shape rules written in the config.
 
-The list above is the same as `bounds` with that list. Rules can apply to all
-regions or to groups of them:
+The list above is the same as `bounds` with that list. A config with `none`
+can keep its `bounds`: they are not applied, and changing the preset to
+`bounds` fits the same config with them. Rules can apply to all regions or to
+groups of them:
 
 ```yaml
 estimation:
