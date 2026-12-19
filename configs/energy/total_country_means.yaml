@@ -1,29 +1,29 @@
-# Cassava, physical, by country. Release 2.0.0.
+# Energy, total, physical, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: agriculture_cassava_country
-  description: "Cassava, physical layer, country resolution"
+  name: energy_total_country_means
+  description: "Energy, total, physical layer, country resolution, fitted on the means over the draws"
 
 sector:
-  name: agriculture
-  subsector: cassava_country
+  name: energy
+  subsector: total_country_means
   layer: physical
-  units: "log change in yield"
-  units_description: "Log change in yield (cassava) attributable to climate change. Negative is a loss."
-  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
-  adaptation: na
+  units: "kWh per person per year"
+  units_description: "Change in energy consumption per person (total) attributable to climate change. Positive is more energy consumed."
+  methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
+  adaptation: fulladapt
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/cassava_country_weighted.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/energy/physical/country/energy_country_weighted_20261215-1906.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: log_yield_impact
+    y: energy_total
     temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
@@ -49,7 +49,7 @@ estimation:
     n_quantiles: 19
     trim_percentile: 0.05
     bounds:
-      class: physical
+      class: open
 
   regional:
     min_observations: 5
@@ -61,7 +61,7 @@ estimation:
     preset: none
     bounds:
       - parameter: beta
-        type: max
+        type: min
         value: 0
 
 output:

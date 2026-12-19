@@ -19,6 +19,7 @@ access to that folder.
 
 Each table has one row per scenario (RCP, SSP and economic model), year and
 region. The outcome is the mean over climate models, each with its weight.
+A dataset by country fitted on these means has `_country_means` in its name.
 The configs name the columns they read:
 
 | Column | Meaning |

@@ -1,29 +1,29 @@
-# Labor, all workers, physical, by country. Release 2.0.0.
+# Labor, high-risk workers, valued, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: labor_combined_country
-  description: "Labor, all workers, physical layer, country resolution"
+  name: labor_high_risk_country_means_valued
+  description: "Labor, high-risk workers, valued layer, country resolution, fitted on the means over the draws"
 
 sector:
   name: labor
-  subsector: combined_country
-  layer: physical
-  units: "minutes per worker per day"
-  units_description: "Change in productive minutes per worker per day for all workers attributable to climate change. Negative is a loss."
+  subsector: high_risk_country_means
+  layer: valued
+  units: "2005 PPP USD per person per year"
+  units_description: "Value of the change in productive time of high-risk workers attributable to climate change, in 2005 PPP USD per person per year."
   methodology_ref: "The art of rebasing and histclim (CIL, 2020), Section 2.3.1 and Addendum Section 4"
   adaptation: fulladapt
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/labor/physical/country/labor_country_weighted.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/labor/valued/country/labor_country_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: labor_combined
+    y: labor_high_risk_usd_per_person
     temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
@@ -43,13 +43,14 @@ estimation:
     method: fixed_effects
     dependent: log_abs
     backend: pyfixest
+    fixed: 1.0
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true
     n_quantiles: 19
     trim_percentile: 0.05
     bounds:
-      class: physical
+      class: monetary
 
   regional:
     min_observations: 5

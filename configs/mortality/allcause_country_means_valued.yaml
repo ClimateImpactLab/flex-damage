@@ -1,36 +1,35 @@
-# Agriculture, valued, by country. Release 2.0.0.
+# All-cause mortality, valued, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: agriculture_value_combined_main_spec_country
-  description: "Agriculture, valued layer, country resolution"
+  name: mortality_allcause_country_means_valued
+  description: "All-cause mortality, valued layer, country resolution, fitted on the means over the draws"
 
 sector:
-  name: agriculture_value
-  subsector: combined_main_spec_country
+  name: mortality
+  subsector: allcause_country_means
   layer: valued
-  units: "dollars per person per year"
-  units_description: "Change in welfare from agriculture (six crops) attributable to climate change, in dollars per person per year. Negative is a loss. Fitted on SSP2 and SSP3. SSP4 is left out because its valuation in the source data is not usable."
-  methodology_ref: "Agriculture main_spec (epsilon_S=0.1, epsilon_D=-0.04, trading-partner markets, ag-share GDP + 10% topcode, varietal switching, CO2 fert on, full adaptation). headline scenario for Tables S15/S16, Fig 3D"
-  adaptation: fulladapt
+  units: "2019 USD per person per year"
+  units_description: "Excess deaths and adaptation costs attributable to climate change, valued in 2019 USD per person per year (valuation vly, epa_scaled)."
+  methodology_ref: "Carleton et al. (2022) QJE. CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
+  adaptation: with_costs
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture_value/valued/country/country_weighted_main_trading_group.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/mortality/valued/country/means_valued.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: damages_per_person
-    temperature: temperature_anomaly_2001_2010
+    y: damages_per_person_model_weighted
+    temperature: temperature_anomaly_2001_2010_model_weighted
     income: gdppc
     weight: pop
     region: region
     year: year
     sdev: null
-    cluster: trading_group
     scenario_columns:
       - rcp
       - ssp
@@ -62,7 +61,7 @@ estimation:
     preset: none
     bounds:
       - parameter: beta
-        type: max
+        type: min
         value: 0
 
 output:

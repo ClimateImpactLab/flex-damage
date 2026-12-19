@@ -1,23 +1,23 @@
-# Sorghum, physical, by country. Release 2.0.0.
+# Wheat, spring and winter, physical, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: agriculture_sorghum_country
-  description: "Sorghum, physical layer, country resolution"
+  name: agriculture_wheat_combined_country_means
+  description: "Wheat, spring and winter, physical layer, country resolution, fitted on the means over the draws"
 
 sector:
   name: agriculture
-  subsector: sorghum_country
+  subsector: wheat_combined_country_means
   layer: physical
   units: "log change in yield"
-  units_description: "Log change in yield (sorghum) attributable to climate change. Negative is a loss."
+  units_description: "Log change in yield (wheat, spring and winter) attributable to climate change. Negative is a loss."
   methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
   adaptation: na
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/sorghum_country_weighted.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/wheat_combined_country_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]

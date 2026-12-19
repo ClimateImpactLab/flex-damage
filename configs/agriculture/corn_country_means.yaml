@@ -1,29 +1,29 @@
-# Labor, high-risk workers, physical, by country. Release 2.0.0.
+# Corn, physical, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: labor_high_risk_country
-  description: "Labor, high-risk workers, physical layer, country resolution"
+  name: agriculture_corn_country_means
+  description: "Corn, physical layer, country resolution, fitted on the means over the draws"
 
 sector:
-  name: labor
-  subsector: high_risk_country
+  name: agriculture
+  subsector: corn_country_means
   layer: physical
-  units: "minutes per worker per day"
-  units_description: "Change in productive minutes per worker per day for high-risk workers attributable to climate change. Negative is a loss."
-  methodology_ref: "The art of rebasing and histclim (CIL, 2020), Section 2.3.1 and Addendum Section 4"
-  adaptation: fulladapt
+  units: "log change in yield"
+  units_description: "Log change in yield (corn) attributable to climate change. Negative is a loss."
+  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
+  adaptation: na
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/labor/physical/country/labor_country_weighted.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/corn_country_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: labor_high_risk
+    y: log_yield_impact
     temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
@@ -43,7 +43,6 @@ estimation:
     method: fixed_effects
     dependent: log_abs
     backend: pyfixest
-    fixed: 0.0
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true

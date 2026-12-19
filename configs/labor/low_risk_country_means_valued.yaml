@@ -1,17 +1,17 @@
-# Labor, high-risk workers, valued, by country. Release 2.0.0.
+# Labor, low-risk workers, valued, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: labor_high_risk_country_valued
-  description: "Labor, high-risk workers, valued layer, country resolution"
+  name: labor_low_risk_country_means_valued
+  description: "Labor, low-risk workers, valued layer, country resolution, fitted on the means over the draws"
 
 sector:
   name: labor
-  subsector: high_risk_country
+  subsector: low_risk_country_means
   layer: valued
   units: "2005 PPP USD per person per year"
-  units_description: "Value of the change in productive time of high-risk workers attributable to climate change, in 2005 PPP USD per person per year."
+  units_description: "Value of the change in productive time of low-risk workers attributable to climate change, in 2005 PPP USD per person per year."
   methodology_ref: "The art of rebasing and histclim (CIL, 2020), Section 2.3.1 and Addendum Section 4"
   adaptation: fulladapt
   resolution: country
@@ -23,7 +23,7 @@ data:
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: labor_high_risk_usd_per_person
+    y: labor_low_risk_usd_per_person
     temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop

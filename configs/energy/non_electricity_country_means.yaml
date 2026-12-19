@@ -1,17 +1,17 @@
-# Energy, total, physical, by country. Release 2.0.0.
+# Energy, other fuels, physical, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: energy_total_country
-  description: "Energy, total, physical layer, country resolution"
+  name: energy_non_electricity_country_means
+  description: "Energy, other fuels, physical layer, country resolution, fitted on the means over the draws"
 
 sector:
   name: energy
-  subsector: total_country
+  subsector: non_electricity_country_means
   layer: physical
   units: "kWh per person per year"
-  units_description: "Change in energy consumption per person (total) attributable to climate change. Positive is more energy consumed."
+  units_description: "Change in energy consumption per person (other fuels) attributable to climate change. Positive is more energy consumed."
   methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
   adaptation: fulladapt
   resolution: country
@@ -23,7 +23,7 @@ data:
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: energy_total
+    y: energy_non_electricity
     temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop

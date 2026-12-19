@@ -1,29 +1,29 @@
-# Energy, electricity, physical, by country. Release 2.0.0.
+# Winter wheat, physical, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: energy_electricity_country
-  description: "Energy, electricity, physical layer, country resolution"
+  name: agriculture_wheat_winter_country_means
+  description: "Winter wheat, physical layer, country resolution, fitted on the means over the draws"
 
 sector:
-  name: energy
-  subsector: electricity_country
+  name: agriculture
+  subsector: wheat_winter_country_means
   layer: physical
-  units: "kWh per person per year"
-  units_description: "Change in energy consumption per person (electricity) attributable to climate change. Positive is more energy consumed."
-  methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
-  adaptation: fulladapt
+  units: "log change in yield"
+  units_description: "Log change in yield (winter wheat) attributable to climate change. Negative is a loss."
+  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
+  adaptation: na
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/energy/physical/country/energy_country_weighted_20261215-1906.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/wheat_winter_country_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: energy_electricity
+    y: log_yield_impact
     temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
@@ -49,7 +49,7 @@ estimation:
     n_quantiles: 19
     trim_percentile: 0.05
     bounds:
-      class: open
+      class: physical
 
   regional:
     min_observations: 5
@@ -61,7 +61,7 @@ estimation:
     preset: none
     bounds:
       - parameter: beta
-        type: min
+        type: max
         value: 0
 
 output:

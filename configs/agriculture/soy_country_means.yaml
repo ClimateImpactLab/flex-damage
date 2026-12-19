@@ -1,30 +1,30 @@
-# All-cause mortality, physical, by country. Release 2.0.0.
+# Soy, physical, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: mortality_allcause_country
-  description: "All-cause mortality, physical layer, country resolution"
+  name: agriculture_soy_country_means
+  description: "Soy, physical layer, country resolution, fitted on the means over the draws"
 
 sector:
-  name: mortality
-  subsector: allcause_country
+  name: agriculture
+  subsector: soy_country_means
   layer: physical
-  units: "deaths per person per year"
-  units_description: "Excess all-cause all-age deaths per person per year attributable to climate change, with full adaptation and the upper bound of the adaptation costs."
-  methodology_ref: "Carleton et al. (2022) QJE. CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
-  adaptation: with_costs
+  units: "log change in yield"
+  units_description: "Log change in yield (soy) attributable to climate change. Negative is a loss."
+  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
+  adaptation: na
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/mortality/physical/country/means_physical.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/soy_country_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: adjusted_mortality_ub_model_weighted
-    temperature: temperature_anomaly_2001_2010_model_weighted
+    y: log_yield_impact
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
@@ -61,7 +61,7 @@ estimation:
     preset: none
     bounds:
       - parameter: beta
-        type: min
+        type: max
         value: 0
 
 output:

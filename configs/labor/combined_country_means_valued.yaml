@@ -1,29 +1,29 @@
-# Wheat, spring and winter, physical, by country. Release 2.0.0.
+# Labor, all workers, valued, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: agriculture_wheat_combined_country
-  description: "Wheat, spring and winter, physical layer, country resolution"
+  name: labor_combined_country_means_valued
+  description: "Labor, all workers, valued layer, country resolution, fitted on the means over the draws"
 
 sector:
-  name: agriculture
-  subsector: wheat_combined_country
-  layer: physical
-  units: "log change in yield"
-  units_description: "Log change in yield (wheat, spring and winter) attributable to climate change. Negative is a loss."
-  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
-  adaptation: na
+  name: labor
+  subsector: combined_country_means
+  layer: valued
+  units: "2005 PPP USD per person per year"
+  units_description: "Value of the change in productive time of all workers attributable to climate change, in 2005 PPP USD per person per year."
+  methodology_ref: "The art of rebasing and histclim (CIL, 2020), Section 2.3.1 and Addendum Section 4"
+  adaptation: fulladapt
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/wheat_combined_country_weighted.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/labor/valued/country/labor_country_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: log_yield_impact
+    y: labor_combined_usd_per_person
     temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
@@ -49,7 +49,7 @@ estimation:
     n_quantiles: 19
     trim_percentile: 0.05
     bounds:
-      class: physical
+      class: monetary
 
   regional:
     min_observations: 5

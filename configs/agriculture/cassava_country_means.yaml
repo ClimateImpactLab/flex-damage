@@ -1,30 +1,30 @@
-# All-cause mortality, valued, by country. Release 2.0.0.
+# Cassava, physical, by country. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
 # relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
 
 run:
-  name: mortality_allcause_country_valued
-  description: "All-cause mortality, valued layer, country resolution"
+  name: agriculture_cassava_country_means
+  description: "Cassava, physical layer, country resolution, fitted on the means over the draws"
 
 sector:
-  name: mortality
-  subsector: allcause_country
-  layer: valued
-  units: "2019 USD per person per year"
-  units_description: "Excess deaths and adaptation costs attributable to climate change, valued in 2019 USD per person per year (valuation vly, epa_scaled)."
-  methodology_ref: "Carleton et al. (2022) QJE. CIL 'art of rebasing and histclim' (2020) Section 2.3.1"
-  adaptation: with_costs
+  name: agriculture
+  subsector: cassava_country_means
+  layer: physical
+  units: "log change in yield"
+  units_description: "Log change in yield (cassava) attributable to climate change. Negative is a loss."
+  methodology_ref: "CIL 'art of rebasing and histclim' (2020) Section 2.3.1. agriculture-specific 1% winsorization documented in CIL agriculture pipeline"
+  adaptation: na
   resolution: country
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/mortality/valued/country/means_valued.parquet
+  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/country/cassava_country_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
 
   columns:
-    y: damages_per_person_model_weighted
-    temperature: temperature_anomaly_2001_2010_model_weighted
+    y: log_yield_impact
+    temperature: temperature_anomaly_2001_2010
     income: gdppc
     weight: pop
     region: region
@@ -49,7 +49,7 @@ estimation:
     n_quantiles: 19
     trim_percentile: 0.05
     bounds:
-      class: monetary
+      class: physical
 
   regional:
     min_observations: 5
@@ -61,7 +61,7 @@ estimation:
     preset: none
     bounds:
       - parameter: beta
-        type: min
+        type: max
         value: 0
 
 output:
