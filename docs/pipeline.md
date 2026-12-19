@@ -53,6 +53,36 @@ estimation:
       value: 0        # beta <= 0 for agriculture
 ```
 
+The constraints can also be a mapping with a preset. `published` takes the
+list above under `bounds` and fits as the list does. `none` fits every region
+by least squares. `custom` fits by least squares under rules, which can apply
+to all regions or to groups of them:
+
+```yaml
+estimation:
+  constraints:
+    preset: custom
+    region_groups:
+      file: region_groups.csv   # columns region and group
+    rules:
+      - id: concave
+        type: concave           # or convex
+      - id: falls_with_warming
+        type: monotone
+        direction: decreasing
+        range: [0.0, 6.0]       # degrees, both ends included
+      - id: beta_range_hot
+        type: coef_bound        # or coef_sign with sign: positive or negative
+        coefficient: beta
+        min: -1.0
+        max: 0.0
+        groups: [hot]
+```
+
+A region where a rule binds has no variance along that rule, as with a bound
+of the published fit. The metadata counts the rows and the regions that sit on
+a constraint (`n_constrained_rows`, `n_constrained_regions`).
+
 ### 4. Error terms
 
 $\rho$, $\zeta$, $\eta$ computed in a single SQL pass.

@@ -536,7 +536,9 @@ def constraint_text(constraints: Optional[list]) -> str:
     signs = {"max": "<=", "min": ">="}
     parts = []
     for c in constraints:
-        if c.get("type") in signs and c.get("value") is not None:
+        if "id" in c:
+            parts.append(f"{c['id']}: {c['type']}")
+        elif c.get("type") in signs and c.get("value") is not None:
             parts.append(f"{c.get('parameter')} {signs[c['type']]} {c['value']:g}")
         else:
             parts.append(f"{c.get('parameter')}: {c.get('type')}")

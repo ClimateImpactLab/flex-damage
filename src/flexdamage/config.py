@@ -291,6 +291,113 @@ class Constraint(BaseModel):
         return self
 
 
+class ConstraintRule(BaseModel):
+    """
+    One rule on the shape of the regional curve alpha * T + beta * T^2.
+
+    Examples:
+    - convex curve: type="convex"
+    - beta between -1 and 0: type="coef_bound", coefficient="beta", min=-1, max=0
+    - damages that do not fall between 0 and 6 degrees: type="monotone",
+      direction="increasing", range=[0, 6]
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(..., description="Name of the rule, unique in the config")
+    type: Literal["coef_sign", "coef_bound", "monotone", "convex", "concave"] = Field(
+        ..., description="Kind of rule"
+    )
+    coefficient: Optional[Literal["alpha", "beta"]] = Field(
+        None, description="Coefficient of a coef_sign or coef_bound rule"
+    )
+    sign: Optional[Literal["positive", "negative"]] = Field(
+        None, description="Sign of the coefficient in a coef_sign rule"
+    )
+    min: Optional[float] = Field(None, description="Lower bound of a coef_bound rule")
+    max: Optional[float] = Field(None, description="Upper bound of a coef_bound rule")
+    direction: Optional[Literal["increasing", "decreasing"]] = Field(
+        None, description="Direction of a monotone rule"
+    )
+    range: Optional[Tuple[float, float]] = Field(
+        None, description="Lowest and highest temperature a monotone rule holds over"
+    )
+    groups: Optional[List[str]] = Field(
+        None, description="Region groups the rule applies to (all regions if not set)"
+    )
+
+    @model_validator(mode="after")
+    def validate_rule(self) -> "ConstraintRule":
+        needed = {
+            "coef_sign": {"coefficient", "sign"},
+            "coef_bound": {"coefficient"},
+            "monotone": {"direction", "range"},
+            "convex": set(),
+            "concave": set(),
+        }[self.type]
+        allowed = needed | ({"min", "max"} if self.type == "coef_bound" else set())
+        given = {
+            name for name in ("coefficient", "sign", "min", "max", "direction", "range")
+            if getattr(self, name) is not None
+        }
+        if needed - given:
+            raise ValueError(f"Rule '{self.id}' of type '{self.type}' requires {sorted(needed)}")
+        if given - allowed:
+            extra = sorted(given - allowed)
+            raise ValueError(f"Rule '{self.id}' of type '{self.type}' takes no {extra}")
+        if self.type == "coef_bound" and self.min is None and self.max is None:
+            raise ValueError(f"Rule '{self.id}' requires 'min' and/or 'max'")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(f"Rule '{self.id}' has 'min' above 'max'")
+        if self.range is not None and self.range[0] > self.range[1]:
+            raise ValueError(f"Rule '{self.id}' must give its range as [lowest, highest]")
+        return self
+
+
+class RegionGroups(BaseModel):
+    """Table that gives the group of each region, for rules that apply to groups."""
+
+    file: str = Field(..., description="Path to a CSV with one row per region")
+    region_column: str = Field("region", description="Column with the region identifier")
+    group_column: str = Field("group", description="Column with the group of the region")
+
+
+class ConstraintRules(BaseModel):
+    """
+    Constraints of the regional fit, with a preset.
+
+    - published: bounds on a coefficient, applied as in the list form
+    - none: least squares, no constraint
+    - custom: least squares under the rules, which can differ by region group
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    preset: Literal["published", "none", "custom"] = Field(..., description="Kind of fit")
+    bounds: List[Constraint] = Field(
+        default_factory=list, description="Bounds of the published preset"
+    )
+    rules: List[ConstraintRule] = Field(
+        default_factory=list, description="Rules of the custom preset"
+    )
+    region_groups: Optional[RegionGroups] = Field(
+        None, description="Groups of the regions, for rules that name groups"
+    )
+
+    @model_validator(mode="after")
+    def validate_preset(self) -> "ConstraintRules":
+        if self.preset != "published" and self.bounds:
+            raise ValueError(f"Preset '{self.preset}' takes no 'bounds'")
+        if self.preset != "custom" and (self.rules or self.region_groups):
+            raise ValueError(f"Preset '{self.preset}' takes no 'rules' or 'region_groups'")
+        ids = [rule.id for rule in self.rules]
+        if len(set(ids)) < len(ids):
+            raise ValueError("Rule ids must be unique")
+        if self.region_groups is None and any(rule.groups for rule in self.rules):
+            raise ValueError("Rules that name groups require 'region_groups'")
+        return self
+
+
 class EstimationSettings(BaseModel):
     """Estimation configuration."""
 
@@ -301,7 +408,25 @@ class EstimationSettings(BaseModel):
 
     gamma: GammaSettings = Field(default_factory=GammaSettings)
     regional: RegionalSettings = Field(default_factory=RegionalSettings)
-    constraints: List[Constraint] = Field(default_factory=list)
+    constraints: Union[List[Constraint], ConstraintRules] = Field(
+        default_factory=list,
+        description="Constraints of the regional fit: a list of bounds on a coefficient, "
+        "or a mapping with a preset (published, none or custom) and its rules",
+    )
+
+    @property
+    def constraint_preset(self) -> str:
+        """Preset of the constraints, published for the list form."""
+        if isinstance(self.constraints, ConstraintRules):
+            return self.constraints.preset
+        return "published"
+
+    @property
+    def constraint_bounds(self) -> List[Constraint]:
+        """Bounds on a coefficient that the published fit applies."""
+        if isinstance(self.constraints, ConstraintRules):
+            return self.constraints.bounds
+        return self.constraints
 
 
 # =============================================================================
