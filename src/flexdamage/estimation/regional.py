@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from ..config import Constraint, RunConfig
+from .constraints import fit_under_rules, load_region_groups
 
 logger = logging.getLogger(__name__)
 
@@ -170,9 +171,19 @@ def fit_regional_polynomials(
 
     # Step 3: Apply constraints vectorized
     alpha, beta, constrained_mask = _apply_constraints_vectorized(
-        alpha, beta, config.estimation.constraints,
+        alpha, beta, config.estimation.constraint_bounds,
         n, sum_T, sum_T2, sum_y, sum_Ty, ridge
     )
+
+    # With the rules preset, least squares under the rules replaces the bounds
+    by_rules = config.estimation.constraint_preset == "rules"
+    if by_rules:
+        rules = config.estimation.constraints.rules
+        groups = load_region_groups(
+            config.estimation.constraints.region_groups, df["region"].values, rules
+        )
+        coef, spread, n_free = fit_under_rules(XtX, Xty, rules, groups)
+        intercept, alpha, beta = coef[:, 0], coef[:, 1], coef[:, 2]
 
     # Step 4: Compute residuals and statistics
     # For constrained regions (beta=0), recompute intercept from linear fit
@@ -226,6 +237,8 @@ def fit_regional_polynomials(
     # Compute VCV matrix (variance-covariance)
     # sigma² = SSR / (n - k) where k = 3 (intercept, alpha, beta) or 2 if constrained
     k = np.where(constrained_mask, 2, 3)
+    if by_rules:
+        k = n_free
     dof = n - k
 
     # Handle division safely
@@ -282,6 +295,13 @@ def fit_regional_polynomials(
                     pass
         # sigma12, sigma22 remain 0 for constrained
 
+    # Under rules there is no variance along a rule that binds
+    if by_rules:
+        sigma11 = sigma2 * spread[:, 1, 1]
+        sigma12 = sigma2 * spread[:, 1, 2]
+        sigma22 = sigma2 * spread[:, 2, 2]
+        constrained_mask = n_free < 3
+
     # Build result DataFrame
     result = pd.DataFrame({
         "region": df["region"].values,
@@ -294,6 +314,7 @@ def fit_regional_polynomials(
         "sigma22": sigma22,
         "rsqr1": rsqr1,
         "n": n.astype(int),
+        "constrained": constrained_mask,
     })
 
     n_constrained = constrained_mask.sum()

@@ -53,6 +53,41 @@ estimation:
       value: 0        # beta <= 0 for agriculture
 ```
 
+The constraints can also be a mapping with a preset:
+
+- `none` fits each region by least squares.
+- `bounds` applies the bounds listed in the config (the sector's bound of
+  release 1.3.1).
+- `rules` applies shape rules written in the config.
+
+The list above is the same as `bounds` with that list. Rules can apply to all
+regions or to groups of them:
+
+```yaml
+estimation:
+  constraints:
+    preset: rules
+    region_groups:
+      file: region_groups.csv   # columns region and group
+    rules:
+      - id: concave
+        type: concave           # or convex
+      - id: falls_with_warming
+        type: monotone
+        direction: decreasing
+        range: [0.0, 6.0]       # degrees, both ends included
+      - id: beta_range_hot
+        type: coef_bound        # or coef_sign with sign: positive or negative
+        coefficient: beta
+        min: -1.0
+        max: 0.0
+        groups: [hot]
+```
+
+A region where a rule binds has no variance along that rule, as with a bound.
+The metadata counts the rows and the regions that sit on a constraint
+(`n_constrained_rows`, `n_constrained_regions`).
+
 ### 4. Error terms
 
 $\rho$, $\zeta$, $\eta$ computed in a single SQL pass.
