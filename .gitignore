@@ -49,3 +49,7 @@ docs/paper.html
 # Added by the docs build from the figures archive of the release
 docs/diagnostics/
 docs/figures/
+
+# Workflow outputs
+.snakemake/
+test-release/
