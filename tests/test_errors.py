@@ -15,7 +15,11 @@ from flexdamage import FlexDamagePipeline
 from flexdamage.build.standardize import standardize, load_standardized
 from flexdamage.config import load_config
 from flexdamage.estimation.regional import fit_regional_polynomials
-from flexdamage.estimation.errors import compute_all_error_terms
+from flexdamage.estimation.errors import (
+    compute_all_error_terms,
+    error_terms_from_sums,
+    global_residuals_from_means,
+)
 
 from conftest import TRUE_GAMMA
 
@@ -295,3 +299,155 @@ class TestErrorTerms:
 
         finally:
             con.close()
+
+
+TERMS = ["rho", "zeta", "eta", "rsqr2"]
+
+
+def add_over_parts(terms, keys, parts, lowest=(), highest=()):
+    """Add the terms by key in each part of the rows, then add the parts."""
+    how = {c: "sum" for c in terms.columns if c not in keys}
+    how.update({c: "min" for c in lowest})
+    how.update({c: "max" for c in highest})
+    part = np.arange(len(terms)) % parts
+    partials = [
+        terms[part == p].groupby(keys, as_index=False, dropna=False).agg(how) for p in range(parts)
+    ]
+    return pd.concat(partials).groupby(keys, as_index=False, dropna=False).agg(how)
+
+
+def global_means(data, parts):
+    """Add the weighted sums of the global fit by year and scenario over parts of the rows."""
+    terms = pd.DataFrame({
+        "year": data["year"],
+        "scenario": data["scenario"],
+        "sum_w": data["w"],
+        "sum_wy": data["w"] * data["y"],
+        "sum_wT": data["w"] * data["T"],
+        "sum_wgdp": data["w"] * np.exp(data["log_income"]),
+    })
+    return add_over_parts(terms, ["year", "scenario"], parts)
+
+
+def error_sums(data, regional, global_resids, gamma, parts):
+    """Add the sums of the error terms by region over parts of the rows."""
+    rows = data.merge(regional[["region", "intercept", "alpha", "beta"]], on="region")
+    rows = rows.merge(global_resids, on=["year", "scenario"])
+    scale = np.exp(-gamma * rows["log_income"])
+    T = rows["T"]
+    r = rows["y"] * scale - (rows["intercept"] + rows["alpha"] * T + rows["beta"] * T * T)
+    g = rows["global_resid"]
+    E = np.sqrt(r**2 + (rows["sdev"].fillna(0) * scale) ** 2)
+    terms = pd.DataFrame({
+        "region": rows["region"],
+        "n": 1,
+        "sum_r": r,
+        "sum_g": g,
+        "sum_rr": r * r,
+        "sum_gg": g * g,
+        "sum_rg": r * g,
+        "min_r": r,
+        "max_r": r,
+        "sum_TE": T * E,
+        "sum_TT": T * T,
+        "sum_EE": E * E,
+    })
+    return add_over_parts(terms[np.isfinite(E)], ["region"], parts, ["min_r"], ["max_r"])
+
+
+def both_ways(test_config, temp_dir, parts=1, gamma=TRUE_GAMMA, min_observations=10):
+    """Compute the error terms with the query and from sums, sorted by region."""
+    test_config["estimation"]["regional"]["min_observations"] = min_observations
+    config_path = temp_dir / "config.yaml"
+    config_path.write_text(yaml.dump(test_config))
+    config = load_config(config_path)
+    std_path = standardize(config, temp_dir / "std.parquet")
+    data = pd.read_parquet(std_path)
+    con = duckdb.connect()
+    try:
+        load_standardized(con, std_path)
+        regional = fit_regional_polynomials(con, gamma, config)
+        global_resids = global_residuals_from_means(global_means(data, parts), gamma)
+        sums = error_sums(data, regional, global_resids, gamma, parts)
+        by_query = compute_all_error_terms(con, regional, gamma, config)
+        resids_of_query = con.execute("SELECT * FROM global_resids").df()
+    finally:
+        con.close()
+    from_sums = error_terms_from_sums(sums, regional, gamma)
+    return (
+        by_query.sort_values("region", ignore_index=True),
+        from_sums.sort_values("region", ignore_index=True),
+        resids_of_query,
+        global_resids,
+    )
+
+
+class TestErrorsFromSums:
+    """Tests for the error terms from sums by region and from weighted sums by year and scenario."""
+
+    @pytest.mark.parametrize("sdev", ["sdev", None])
+    @pytest.mark.parametrize("scenarios", [True, False])
+    @pytest.mark.parametrize("flat", [True, False])
+    @pytest.mark.parametrize("parts", [1, 7])
+    def test_error_terms_match_sql(self, test_config, temp_dir, sdev, scenarios, flat, parts):
+        """Test that the error terms from sums added over parts of the rows equal the query's."""
+        test_config["data"]["columns"]["sdev"] = sdev
+        if not scenarios:
+            test_config["data"]["columns"]["scenario_columns"] = []
+        if flat:
+            flatten_region(test_config)
+
+        by_query, from_sums, _, _ = both_ways(test_config, temp_dir, parts)
+
+        assert from_sums.columns.tolist() == by_query.columns.tolist()
+        assert from_sums["region"].tolist() == by_query["region"].tolist()
+        assert from_sums["no_variation"].tolist() == by_query["no_variation"].tolist()
+        assert by_query["no_variation"].tolist() == [False, False, flat]
+        for column in TERMS:
+            scale = np.abs(by_query[column]).max() or 1.0
+            assert np.abs(from_sums[column] - by_query[column]).max() <= 1e-10 * scale, column
+
+    @pytest.mark.parametrize("scenarios", [True, False])
+    def test_global_fit_from_means(self, test_config, temp_dir, scenarios):
+        """Test that the global residuals from weighted sums equal those of the query."""
+        if not scenarios:
+            test_config["data"]["columns"]["scenario_columns"] = []
+
+        _, _, by_query, from_means = both_ways(test_config, temp_dir, parts=7)
+
+        keys = ["year", "scenario"]
+        by_query = by_query.sort_values(keys, ignore_index=True)
+        from_means = from_means.sort_values(keys, ignore_index=True)
+        assert len(from_means) == (160 if scenarios else 40)
+        assert from_means["year"].tolist() == by_query["year"].tolist()
+        scenarios_of_query = by_query["scenario"].fillna("").tolist()
+        assert from_means["scenario"].fillna("").tolist() == scenarios_of_query
+        scale = np.abs(by_query["global_resid"]).max()
+        difference = np.abs(from_means["global_resid"] - by_query["global_resid"]).max()
+        assert difference <= 1e-10 * scale
+
+    def test_missing_region_raises(self, test_config, temp_dir):
+        """Test that a region with fewer than 3 rows stops the computation, as in the query."""
+        source = test_config["data"]["source"]
+        data = pd.read_csv(source)
+        few = data[data["region"] == "REG_C"].index[2:]
+        data.drop(index=few).to_csv(source, index=False)
+        message = "for 1 regions, the first: \\['REG_C'\\]"
+
+        test_config["estimation"]["regional"]["min_observations"] = 1
+
+        with pytest.raises(RuntimeError, match=message):
+            error_terms(test_config, temp_dir)
+        with pytest.raises(RuntimeError, match=message):
+            both_ways(test_config, temp_dir, min_observations=1)
+
+    def test_no_number_raises(self, test_config, temp_dir):
+        """Test that a gamma that overflows the normalized outcome stops the global fit."""
+        test_config["estimation"]["regional"]["min_observations"] = 10
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        config = load_config(config_path)
+        data = pd.read_parquet(standardize(config, temp_dir / "std.parquet"))
+
+        with pytest.raises(RuntimeError, match="Error terms cannot be computed at gamma -80"):
+            global_residuals_from_means(global_means(data, 1), -80.0)

@@ -132,31 +132,7 @@ def compute_all_error_terms(
             FROM global_normed
         """).fetchone()
 
-        # Check for NULL values (can happen with empty data)
-        if any(v is None for v in g_stats):
-            raise RuntimeError(
-                f"Error terms cannot be computed at gamma {gamma}: no data for the global fit"
-            )
-
-        # Solve 3x3 for global polynomial: y_normed = intercept + alpha*T + beta*T²
-        XtWX = np.array([
-            [g_stats[0], g_stats[1], g_stats[2]],
-            [g_stats[1], g_stats[3], g_stats[4]],
-            [g_stats[2], g_stats[4], g_stats[5]]
-        ])
-        XtWy = np.array([g_stats[6], g_stats[7], g_stats[8]])
-
-        # Add small regularization for numerical stability
-        try:
-            g_coef = np.linalg.solve(XtWX + 1e-10 * np.eye(3), XtWy)
-        except np.linalg.LinAlgError:
-            g_coef = np.linalg.lstsq(XtWX, XtWy, rcond=None)[0]
-
-        if not np.isfinite(g_coef).all():
-            raise RuntimeError(
-                f"Error terms cannot be computed at gamma {gamma}: the global fit has no solution"
-            )
-        intercept_g, alpha_g, beta_g = g_coef
+        intercept_g, alpha_g, beta_g = _solve_global_polynomial(g_stats, gamma)
 
         # Create global residuals view
         con.execute(f"""
@@ -238,55 +214,210 @@ def compute_all_error_terms(
             FROM per_region
         """).df()
 
-        if result.empty:
-            raise RuntimeError(
-                f"Error terms cannot be computed at gamma {gamma}: no region has enough rows"
-            )
-
-        # Compute eta and rsqr2 in numpy
-        zeta = result["zeta"].values
-        sum_EE = result["sum_EE"].values
-        sum_TE = result["sum_TE"].values
-        sum_TT = result["sum_TT"].values
-        n = result["n"].values.astype(float)
-
-        # SSR for no-intercept model: sum((E - zeta*T)²) = sum_EE - 2*zeta*sum_TE + zeta²*sum_TT
-        SSR = sum_EE - 2 * zeta * sum_TE + zeta**2 * sum_TT
-        SSR = np.maximum(SSR, 0)  # Numerical safety
-
-        # eta = sqrt(SSR / (n-1)) (std dev of residuals)
-        eta = np.zeros(len(n))
-        valid = n > 1
-        eta[valid] = np.sqrt(SSR[valid] / (n[valid] - 1))
-
-        # rsqr2 for no-intercept model: 1 - SSR / sum_EE
-        rsqr2 = np.zeros(len(n))
-        valid_ee = sum_EE > 0
-        rsqr2[valid_ee] = np.clip(1.0 - SSR[valid_ee] / sum_EE[valid_ee], 0, 1)
-
-        errors = pd.DataFrame({
-            "region": result["region"].values,
-            "rho": result["rho"].values,
-            "zeta": zeta,
-            "eta": eta,
-            "rsqr2": rsqr2,
-            "no_variation": result["no_variation"].values.astype(bool),
-        })
-
-        # Every region needs its error terms, and each of them a number
-        missing = sorted(set(regional_params["region"]) - set(errors["region"]))
-        finite = np.isfinite(errors[["rho", "zeta", "eta"]].to_numpy(dtype=float)).all(axis=1)
-        if missing or not finite.all():
-            without = missing + errors.loc[~finite, "region"].tolist()
-            raise RuntimeError(
-                f"Error terms cannot be computed at gamma {gamma} for {len(without)} regions, "
-                f"the first: {without[:5]}"
-            )
-        return errors
+        return _error_terms_table(result, regional_params, gamma)
 
     finally:
         # Cleanup temp parquet
         Path(params_path).unlink(missing_ok=True)
+
+
+def global_residuals_from_means(means: pd.DataFrame, gamma: float) -> pd.DataFrame:
+    """
+    Fit the global polynomial from weighted sums and return its residuals.
+
+    The sums add over any split of the rows, so the table can come from
+    partial sums.
+
+    Parameters
+    ----------
+    means : pandas.DataFrame
+        One row per year and scenario with the columns year, scenario, sum_w,
+        sum_wy, sum_wT and sum_wgdp: the sums of w, w * y, w * T and
+        w * exp(log_income). The scenario may be missing.
+    gamma : float
+        Gamma value used for income normalization.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Columns year, scenario and global_resid, for the years and scenarios
+        with a positive mean income and a finite normalized outcome.
+    """
+    total_w = means["sum_w"].to_numpy(dtype=float)
+    y_mean = means["sum_wy"].to_numpy(dtype=float) / total_w
+    T_mean = means["sum_wT"].to_numpy(dtype=float) / total_w
+    gdp_mean = means["sum_wgdp"].to_numpy(dtype=float) / total_w
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        y_normed = y_mean / np.power(gdp_mean, gamma)
+    keep = (gdp_mean > 0) & np.isfinite(y_normed)
+    total_w, T_mean, y_normed = total_w[keep], T_mean[keep], y_normed[keep]
+    T2_mean = T_mean * T_mean
+
+    if not keep.any():
+        g_stats = [None] * 9
+    else:
+        with np.errstate(over="ignore", invalid="ignore"):
+            g_stats = [
+                total_w.sum(),
+                (total_w * T_mean).sum(),
+                (total_w * T2_mean).sum(),
+                (total_w * T_mean * T_mean).sum(),
+                (total_w * T_mean * T2_mean).sum(),
+                (total_w * T2_mean * T2_mean).sum(),
+                (total_w * y_normed).sum(),
+                (total_w * T_mean * y_normed).sum(),
+                (total_w * T2_mean * y_normed).sum(),
+            ]
+    intercept_g, alpha_g, beta_g = _solve_global_polynomial(g_stats, gamma)
+
+    return pd.DataFrame({
+        "year": means["year"].to_numpy()[keep],
+        "scenario": means["scenario"].to_numpy()[keep],
+        "global_resid": y_normed - (intercept_g + alpha_g * T_mean + beta_g * T2_mean),
+    })
+
+
+def error_terms_from_sums(
+    sums: pd.DataFrame,
+    regional_params: pd.DataFrame,
+    gamma: float,
+) -> pd.DataFrame:
+    """
+    Compute error structure parameters (rho, zeta, eta) from sums by region.
+
+    With r the residual of a row from the curve of its region, g the global
+    residual of its year and scenario, and E its total error, the sums run
+    over the rows with a finite E and a global residual. They add over any
+    split of the rows, the lowest and highest residual taken across the parts.
+
+    Parameters
+    ----------
+    sums : pandas.DataFrame
+        One row per region with the columns region, n, sum_r, sum_g, sum_rr,
+        sum_gg, sum_rg, min_r, max_r, sum_TE, sum_TT and sum_EE.
+    regional_params : pandas.DataFrame
+        Regional parameters the residuals were computed with.
+    gamma : float
+        Gamma value used for income normalization.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Error parameters, as returned by compute_all_error_terms.
+    """
+    # A region needs 3 rows
+    sums = sums[sums["n"] >= 3].reset_index(drop=True)
+    n = sums["n"].to_numpy(dtype=float)
+    sum_r = sums["sum_r"].to_numpy(dtype=float)
+    sum_g = sums["sum_g"].to_numpy(dtype=float)
+    sum_TE = sums["sum_TE"].to_numpy(dtype=float)
+    sum_TT = sums["sum_TT"].to_numpy(dtype=float)
+
+    # Correlation of r and g from the centred sums
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cov = sums["sum_rg"].to_numpy(dtype=float) - sum_r * sum_g / n
+        var_r = sums["sum_rr"].to_numpy(dtype=float) - sum_r**2 / n
+        var_g = sums["sum_gg"].to_numpy(dtype=float) - sum_g**2 / n
+        rho = cov / np.sqrt(var_r * var_g)
+        zeta = np.where(sum_TT > 0, sum_TE / sum_TT, 0.0)
+
+    # Residuals that do not vary have no correlation: rho is 0 there
+    no_variation = (sums["max_r"].to_numpy(dtype=float) - sums["min_r"].to_numpy(dtype=float)) == 0
+    rho = np.where(no_variation, 0.0, rho)
+
+    result = pd.DataFrame({
+        "region": sums["region"].to_numpy(),
+        "rho": rho,
+        "no_variation": no_variation,
+        "zeta": zeta,
+        "n": sums["n"].to_numpy(),
+        "sum_EE": sums["sum_EE"].to_numpy(dtype=float),
+        "sum_TE": sum_TE,
+        "sum_TT": sum_TT,
+    })
+    return _error_terms_table(result, regional_params, gamma)
+
+
+def _solve_global_polynomial(g_stats, gamma: float) -> np.ndarray:
+    """Solve the weighted global polynomial from its nine sums."""
+    # Check for NULL values (can happen with empty data)
+    if any(v is None for v in g_stats):
+        raise RuntimeError(
+            f"Error terms cannot be computed at gamma {gamma}: no data for the global fit"
+        )
+
+    # Solve 3x3 for global polynomial: y_normed = intercept + alpha*T + beta*T^2
+    XtWX = np.array([
+        [g_stats[0], g_stats[1], g_stats[2]],
+        [g_stats[1], g_stats[3], g_stats[4]],
+        [g_stats[2], g_stats[4], g_stats[5]]
+    ])
+    XtWy = np.array([g_stats[6], g_stats[7], g_stats[8]])
+
+    # Add small regularization for numerical stability
+    try:
+        g_coef = np.linalg.solve(XtWX + 1e-10 * np.eye(3), XtWy)
+    except np.linalg.LinAlgError:
+        g_coef = np.linalg.lstsq(XtWX, XtWy, rcond=None)[0]
+
+    if not np.isfinite(g_coef).all():
+        raise RuntimeError(
+            f"Error terms cannot be computed at gamma {gamma}: the global fit has no solution"
+        )
+    return g_coef
+
+
+def _error_terms_table(
+    result: pd.DataFrame,
+    regional_params: pd.DataFrame,
+    gamma: float,
+) -> pd.DataFrame:
+    """Compute eta and rsqr2 by region and check that every region has its error terms."""
+    if result.empty:
+        raise RuntimeError(
+            f"Error terms cannot be computed at gamma {gamma}: no region has enough rows"
+        )
+
+    # Compute eta and rsqr2 in numpy
+    zeta = result["zeta"].values
+    sum_EE = result["sum_EE"].values
+    sum_TE = result["sum_TE"].values
+    sum_TT = result["sum_TT"].values
+    n = result["n"].values.astype(float)
+
+    # SSR for no-intercept model: sum((E - zeta*T)^2) = sum_EE - 2*zeta*sum_TE + zeta^2*sum_TT
+    SSR = sum_EE - 2 * zeta * sum_TE + zeta**2 * sum_TT
+    SSR = np.maximum(SSR, 0)  # Numerical safety
+
+    # eta = sqrt(SSR / (n-1)) (std dev of residuals)
+    eta = np.zeros(len(n))
+    valid = n > 1
+    eta[valid] = np.sqrt(SSR[valid] / (n[valid] - 1))
+
+    # rsqr2 for no-intercept model: 1 - SSR / sum_EE
+    rsqr2 = np.zeros(len(n))
+    valid_ee = sum_EE > 0
+    rsqr2[valid_ee] = np.clip(1.0 - SSR[valid_ee] / sum_EE[valid_ee], 0, 1)
+
+    errors = pd.DataFrame({
+        "region": result["region"].values,
+        "rho": result["rho"].values,
+        "zeta": zeta,
+        "eta": eta,
+        "rsqr2": rsqr2,
+        "no_variation": result["no_variation"].values.astype(bool),
+    })
+
+    # Every region needs its error terms, and each of them a number
+    missing = sorted(set(regional_params["region"]) - set(errors["region"]))
+    finite = np.isfinite(errors[["rho", "zeta", "eta"]].to_numpy(dtype=float)).all(axis=1)
+    if missing or not finite.all():
+        without = missing + errors.loc[~finite, "region"].tolist()
+        raise RuntimeError(
+            f"Error terms cannot be computed at gamma {gamma} for {len(without)} regions, "
+            f"the first: {without[:5]}"
+        )
+    return errors
 
 
 def compute_global_residuals(
@@ -393,7 +524,7 @@ def compute_global_residuals(
         FROM _global_normed
     """)
 
-    # Compute R²
+    # Compute R^2
     y_mean_global = sum_wy / sum_w
     SST = sum_wy2 - sum_w * y_mean_global**2
     SSR = sum_wy2 - 2 * np.dot(coef, XtWy) + np.dot(coef, XtWX @ coef)
@@ -403,7 +534,7 @@ def compute_global_residuals(
     else:
         r_squared = 0.0
 
-    logger.info(f"Global polynomial: alpha={alpha_g:.6f}, beta={beta_g:.6f}, R²={r_squared:.4f}")
+    logger.info(f"Global polynomial: alpha={alpha_g:.6f}, beta={beta_g:.6f}, R^2={r_squared:.4f}")
 
     return {
         "alpha_global": float(alpha_g),
