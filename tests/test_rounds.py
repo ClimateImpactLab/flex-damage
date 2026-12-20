@@ -261,9 +261,10 @@ class TestRounds:
 
         for name in "abcd":
             for task in tasks:
-                partial = f"{name}/partials/{task.name}.parquet"
-                in_pool = pd.read_parquet(temp_dir / "pool" / partial)
-                alone = pd.read_parquet(temp_dir / "array" / partial)
+                # The partials of round d are in the folder of the fit
+                partial = f"{name}/{'*/' if name == 'd' else ''}partials/{task.name}.parquet"
+                in_pool = pd.read_parquet(next((temp_dir / "pool").glob(partial)))
+                alone = pd.read_parquet(next((temp_dir / "array").glob(partial)))
                 sums = [c for c in in_pool.columns if c.startswith(("sum_", "min_", "max_"))]
                 keys = [c for c in in_pool.columns if c not in sums]
                 in_pool = in_pool.sort_values(keys, ignore_index=True)
@@ -310,6 +311,31 @@ class TestRounds:
         quantiles = constrained[0]["gamma_quantiles"]
         assert_frames(constrained[1], by_query(constrained_config, table, quantiles), rel=1e-10)
         assert constrained[1][0]["constrained"].any() and not free[1][0]["constrained"].any()
+
+    def test_two_fits_share_the_sums(self, test_config, temp_dir, count_maps):
+        """Test that fits with other constraints go on from the sums of one run folder."""
+        free_config, table = load(test_config, temp_dir)
+        test_config["estimation"]["constraints"] = CONSTRAINTS["bounds"]
+        bound_config, _ = load(test_config, temp_dir, name="bounds")
+        tasks = split(table, temp_dir, 3)
+
+        Rounds(bound_config, tasks, temp_dir / "run").sums()
+        shared = list(count_maps)
+        free = estimate(free_config, tasks, temp_dir / "run")
+        bound = estimate(bound_config, tasks, temp_dir / "run")
+        again = estimate(free_config, tasks, temp_dir / "run")
+
+        assert shared == ["a"] * 3 + ["b"] * 3 + ["c"] * 3
+        assert count_maps == shared + ["d"] * 6
+        assert (temp_dir / "run" / "a" / "result.json").exists()
+        assert not (temp_dir / "run" / "c" / "result.json").exists()
+        for name in "cd":
+            assert len(list((temp_dir / "run" / name).glob("*/result.json"))) == 2
+        quantiles = free[0]["gamma_quantiles"]
+        assert_frames(free[1], by_query(free_config, table, quantiles), rel=1e-10)
+        assert_frames(bound[1], by_query(bound_config, table, quantiles), rel=1e-10)
+        assert_frames(again[1], free[1], rel=0)
+        assert bound[1][0]["constrained"].any() and not again[1][0]["constrained"].any()
 
     def test_inputs_changed_between_rounds(self, draws_config, temp_dir):
         """Test that a task whose file changed after round a stops the reduce of a later round."""
@@ -386,8 +412,26 @@ class TestRoundsCommand:
 
         assert mapped == ["a", "b", "c", "d"] and count_maps == mapped
         assert (run_dir / "standardized.parquet").exists()
-        assert all((run_dir / name / "result.json").exists() for name in "abcd")
+        assert all((run_dir / name / "result.json").exists() for name in "ab")
+        assert all(len(list((run_dir / name).glob("*/result.json"))) == 1 for name in "cd")
         assert (temp_dir / "test__synthetic__regional_parameters.csv").read_text() == first
+
+    def test_sums_then_run(self, draws_config, temp_dir, count_maps):
+        """Test that sums stops before the reduce of round c and that run goes on from there."""
+        draws_config["estimation"]["gamma"]["backend"] = "sums"
+        config_path = temp_dir / "command.yaml"
+        config_path.write_text(yaml.dump(draws_config))
+        run_dir = temp_dir / "run"
+
+        assert main(["sums", str(config_path), "--run-dir", str(run_dir)]) == 0
+        shared = list(count_maps)
+        written = (temp_dir / "test__synthetic__regional_parameters.csv").exists()
+        assert main(["run", str(config_path), "--run-dir", str(run_dir)]) == 0
+
+        assert shared == ["a", "b", "c"] and count_maps == shared + ["d"]
+        assert not written
+        assert len(list((run_dir / "c").glob("*/result.json"))) == 1
+        assert (temp_dir / "test__synthetic__regional_parameters.csv").exists()
 
     def test_map_and_reduce_one_round(self, draws_config, temp_dir):
         """Test that map and reduce run one task and one round of a run folder."""

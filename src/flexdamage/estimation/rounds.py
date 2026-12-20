@@ -25,6 +25,13 @@ partial is there and whose inputs did not change. The reduce stops when a
 partial is missing, when the inputs of a task differ from those of round a,
 or when the counts of the rounds disagree.
 
+Rounds a and b and the map of round c do not depend on the constraints of the
+regional fit, so fits of one dataset that differ in their constraints share
+them in one run folder: 'sums' runs them once, and each fit then runs the
+reduce of round c and round d in a folder of its own, c/<key> and d/<key>,
+named by the key of its reduce of round c. Two such fits can run at the same
+time.
+
 The trim threshold is the one of the query path, PERCENTILE_CONT of abs(y),
 found without a sort of the rows: round a counts the rows in bins of the bits
 of abs(y) (the exponent and the first 12 bits of the mantissa), which gives
@@ -34,6 +41,7 @@ statistics off them.
 
 Commands:
     flexdamage-rounds run CONFIG [--run-dir DIR] [--workers N] [--keep]
+    flexdamage-rounds sums CONFIG --run-dir DIR [--workers N] [--keep]
     flexdamage-rounds map CONFIG --run-dir DIR --round R --task NAME
     flexdamage-rounds reduce CONFIG --run-dir DIR --round R
 """
@@ -294,7 +302,7 @@ def _write_json(path: Path, content: Dict) -> None:
 def run_map(
     round_name: str,
     task,
-    run_dir,
+    folder,
     settings: Dict,
     threads: Optional[int] = None,
     memory_gb: Optional[float] = None,
@@ -308,8 +316,8 @@ def run_map(
         Round, one of a, b, c, d.
     task
         Task with a name, inputs() and open(con).
-    run_dir : str or Path
-        Run folder.
+    folder : str or Path
+        Folder of the partials of the round.
     settings : dict
         Settings of the map of the round, with their key.
     threads : int, optional
@@ -322,7 +330,7 @@ def run_map(
     dict
         The record of the partial: task, round, key, inputs, rows read, version.
     """
-    folder = Path(run_dir) / round_name / "partials"
+    folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     partial = folder / f"{task.name}.parquet"
     part = f"{partial}.{os.getpid()}.tmp"
@@ -416,6 +424,17 @@ class Rounds:
         self._fill_hc1()
         return self._global
 
+    def sums(self) -> None:
+        """
+        Run what fits with other constraints share: rounds a and b and the map of round c.
+
+        A later run on the same run folder, with these constraints or others,
+        goes on from the reduce of round c.
+        """
+        self._run("a")
+        self._run("b")
+        self._map("c")
+
     def regional(self, gamma_quantiles: Optional[Sequence[float]] = None) -> List[pd.DataFrame]:
         """
         Run rounds c and d and return the regional parameters with their error terms.
@@ -437,8 +456,8 @@ class Rounds:
 
         c = self.result("c")
         self._fill_hc1()
-        regional = pd.read_parquet(self.run_dir / "c" / "regional.parquet")
-        errors = pd.read_parquet(self.run_dir / "d" / "errors.parquet")
+        regional = pd.read_parquet(self._folder("c") / "regional.parquet")
+        errors = pd.read_parquet(self._folder("d") / "errors.parquet")
         frames = []
         for q in range(len(c["gammas"])):
             fitted = regional[regional["q"] == q].drop(columns="q").reset_index(drop=True)
@@ -463,8 +482,8 @@ class Rounds:
         if task is None:
             raise ValueError(f"No task named '{task_name}'")
         threads, memory_gb = self._resources(1)
-        return run_map(round_name, task, self.run_dir, self._settings(round_name),
-                       threads, memory_gb)
+        return run_map(round_name, task, self._partials_folder(round_name),
+                       self._settings(round_name), threads, memory_gb)
 
     def reduce(self, round_name: str) -> Dict:
         """Add the partials of one round, solve, and write its tables and result.json."""
@@ -479,7 +498,7 @@ class Rounds:
             con.close()
         result = {"key": self._reduce_key(round_name, settings), "version": __version__,
                   "tasks": len(self.tasks), **result}
-        _write_json(self.run_dir / round_name / "result.json", result)
+        _write_json(self._folder(round_name) / "result.json", result)
         if round_name == "b" and not self.keep:
             for path in self._partials(round_name):
                 path.unlink()
@@ -487,7 +506,11 @@ class Rounds:
 
     def result(self, round_name: str) -> Optional[Dict]:
         """Return the result of a round, or None when it has not been reduced."""
-        path = self.run_dir / round_name / "result.json"
+        try:
+            path = self._folder(round_name) / "result.json"
+        except RuntimeError:
+            # The folder of rounds c and d is known once round b is reduced
+            return None
         return json.loads(path.read_text()) if path.exists() else None
 
     def _run(self, round_name: str) -> None:
@@ -497,12 +520,18 @@ class Rounds:
         if done and done.get("key") == self._reduce_key(round_name, settings):
             logger.info(f"Round {round_name}: its result is there, not run again")
             return
+        self._map(round_name)
+        self.reduce(round_name)
 
+    def _map(self, round_name: str) -> None:
+        """Map the tasks of one round whose partial is not there."""
+        settings = self._settings(round_name)
+        folder = self._partials_folder(round_name)
         todo = [task for task in self.tasks if not self._mapped(round_name, task, settings)]
         logger.info(f"Round {round_name}: {len(todo)} of {len(self.tasks)} tasks to map")
         n_workers = min(self.workers, len(todo))
         threads, memory_gb = self._resources(max(1, n_workers))
-        jobs = [(round_name, task, self.run_dir, settings, threads, memory_gb) for task in todo]
+        jobs = [(round_name, task, folder, settings, threads, memory_gb) for task in todo]
         if n_workers > 1:
             context = multiprocessing.get_context("spawn")
             with ProcessPoolExecutor(max_workers=n_workers, mp_context=context) as pool:
@@ -510,7 +539,6 @@ class Rounds:
         else:
             for job in jobs:
                 run_map(*job)
-        self.reduce(round_name)
 
     def _resources(self, n_workers: int):
         """Return the threads and the GB of DuckDB for each of the workers."""
@@ -559,8 +587,8 @@ class Rounds:
         elif round_name == "d":
             c = self._need("c")
             settings = {"round": "d", "after": c["key"],
-                        "parameters": str(self.run_dir / "c" / "parameters.parquet"),
-                        "global_resids": str(self.run_dir / "c" / "global_resids.parquet")}
+                        "parameters": str(self._folder("c") / "parameters.parquet"),
+                        "global_resids": str(self._folder("c") / "global_resids.parquet")}
         else:
             raise ValueError(f"No round named '{round_name}'")
         return {**settings, "key": _key(settings)}
@@ -577,10 +605,28 @@ class Rounds:
         }[round_name]
         return _key(settings["key"], more)
 
-    # ------------------------------------------------------------------ partials
+    # ------------------------------------------------------------------ folders and partials
+
+    def _folder(self, round_name: str) -> Path:
+        """
+        Return the folder of the reduced tables of a round.
+
+        The reduce of round c and all of round d depend on the constraints of the
+        regional fit, so each fit has its own folder there, named by the key of its
+        reduce of round c.
+        """
+        if round_name in ("a", "b"):
+            return self.run_dir / round_name
+        return self.run_dir / round_name / self._reduce_key("c", self._settings("c"))
+
+    def _partials_folder(self, round_name: str) -> Path:
+        """Return the folder of the partials of a round: shared, but for round d."""
+        if round_name == "d":
+            return self._folder("d") / "partials"
+        return self.run_dir / round_name / "partials"
 
     def _partials(self, round_name: str) -> List[Path]:
-        folder = self.run_dir / round_name / "partials"
+        folder = self._partials_folder(round_name)
         return [folder / f"{task.name}.parquet" for task in self.tasks]
 
     def _source(self, round_name: str) -> str:
@@ -589,13 +635,13 @@ class Rounds:
         return f"read_parquet([{paths}])"
 
     def _record(self, round_name: str, task) -> Optional[Dict]:
-        path = self.run_dir / round_name / "partials" / f"{task.name}.json"
+        path = self._partials_folder(round_name) / f"{task.name}.json"
         return json.loads(path.read_text()) if path.exists() else None
 
     def _mapped(self, round_name: str, task, settings: Dict) -> bool:
         """Return whether the partial of a task is there for these settings and inputs."""
         record = self._record(round_name, task)
-        partial = self.run_dir / round_name / "partials" / f"{task.name}.parquet"
+        partial = self._partials_folder(round_name) / f"{task.name}.parquet"
         return bool(
             record
             and record["key"] == settings["key"]
@@ -803,7 +849,8 @@ class Rounds:
 
     def _reduce_c(self, con: duckdb.DuckDBPyConnection, settings: Dict) -> Dict:
         """The regional fit at each gamma, the HC1 standard error, the global residuals."""
-        folder = self.run_dir / "c"
+        folder = self._folder("c")
+        folder.mkdir(parents=True, exist_ok=True)
         gammas = settings["gammas"]
         names = [f"{name}_{q}" for q in range(len(gammas))
                  for name in ("sum_y", "sum_Ty", "sum_T2y", "sum_y2")]
@@ -863,7 +910,7 @@ class Rounds:
             FROM {self._source("d")} WHERE q IS NOT NULL
             GROUP BY region, q ORDER BY region, q
         """).df()
-        regional = pd.read_parquet(self.run_dir / "c" / "regional.parquet")
+        regional = pd.read_parquet(self._folder("c") / "regional.parquet")
         errors = []
         for q, value in enumerate(c["gammas"]):
             fitted = regional[regional["q"] == q]
@@ -873,7 +920,7 @@ class Rounds:
             errors.append(error_terms_from_sums(table, fitted, value).assign(q=q))
         table = pd.concat(errors, ignore_index=True) if errors else pd.DataFrame(
             columns=["region", "rho", "zeta", "eta", "rsqr2", "no_variation", "q"])
-        table.to_parquet(self.run_dir / "d" / "errors.parquet", index=False)
+        table.to_parquet(self._folder("d") / "errors.parquet", index=False)
         return {"n_rows": int(len(table))}
 
 
@@ -904,7 +951,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         prog="flexdamage-rounds",
         description="Estimate a config in rounds over partial sums.",
     )
-    parser.add_argument("command", choices=["run", "map", "reduce"])
+    parser.add_argument("command", choices=["run", "sums", "map", "reduce"])
     parser.add_argument("config", help="YAML configuration file")
     parser.add_argument("--run-dir", help="run folder, kept between runs")
     parser.add_argument("--round", choices=ROUNDS, help="round of a map or a reduce")
@@ -919,9 +966,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                            keep=args.keep).run()
         return 0
 
-    if not args.run_dir or not args.round or (args.command == "map" and not args.task):
-        parser.error(f"{args.command} needs --run-dir, --round" +
-                     (" and --task" if args.command == "map" else ""))
+    needs = {"sums": ["run_dir"], "map": ["run_dir", "round", "task"],
+             "reduce": ["run_dir", "round"]}[args.command]
+    if not all(getattr(args, name) for name in needs):
+        parser.error(f"{args.command} needs " + ", ".join(
+            "--" + name.replace("_", "-") for name in needs))
     config = load_config(args.config)
     if config.estimation.gamma.backend != "sums":
         parser.error("the config does not set estimation.gamma.backend to sums")
@@ -929,8 +978,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not table.exists():
         table.parent.mkdir(parents=True, exist_ok=True)
         standardize(config, table)
-    rounds = Rounds(config, [TableTask("table", str(table))], args.run_dir, keep=args.keep)
-    if args.command == "map":
+    rounds = Rounds(config, [TableTask("table", str(table))], args.run_dir,
+                    workers=args.workers, keep=args.keep)
+    if args.command == "sums":
+        rounds.sums()
+    elif args.command == "map":
         rounds.map(args.round, args.task)
     else:
         rounds.reduce(args.round)
