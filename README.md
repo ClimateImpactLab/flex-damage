@@ -45,12 +45,17 @@ git clone https://github.com/ClimateImpactLab/flex-damage.git
 cd flex-damage
 pip install -e .
 
-# Fit corn, physical layer, by impact region, and write its parameters
-python scripts/run.py configs/agriculture/corn.yaml
+# Fit corn, physical layer, by impact region, and write its parameters.
+# The config names its table under the inputs folder, so the run is given
+# from a folder that links it
+mkdir run && cd run
+ln -s /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture agriculture
+python ../scripts/run.py ../configs/agriculture/corn.yaml
 ```
 
 The inputs of the 2.0.0 configs are on Midway, under
-`/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/`.
+`/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/`. A whole release is run
+with the workflow of `workflow/`: see the Pipeline page of the documentation.
 
 The documentation site is built and deployed to GitHub Pages by
 `.github/workflows/pages.yml`, on every push to `main` that changes the docs.

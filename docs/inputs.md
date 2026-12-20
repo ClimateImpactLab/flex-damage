@@ -9,7 +9,11 @@ University of Chicago:
 ```
 
 The layer is `physical` or `valued` and the resolution is `ir` (impact regions)
-or `country`. `MANIFEST.json` at the top of the folder lists every file with
+or `country`. A config names its table by its path under `inputs/`, as in
+`energy/physical/ir/<file>.parquet`, and not the folder itself:
+[Pipeline](pipeline.md) says how a config is run.
+
+`MANIFEST.json` at the top of the folder lists every file with
 what built it, its rows, columns, units and sha256, and where it was copied
 from. The tables are built from the projection outputs outside this repository
 and are not distributed with the package, so running these configs needs
