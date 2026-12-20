@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import sys
+import textwrap
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -93,6 +94,31 @@ SECTORS = {
         "resolutions": ["ir"],
     },
 }
+
+
+# Suffixes of a subsector by country, the longest first. Each is a folder of the
+# archive. The last two say what the dataset is fitted on.
+COUNTRY_SUFFIXES = ("_country_unconstrained", "_country_means", "_country_draws", "_country")
+
+# What the folders by country of release 2.0.0 hold
+COUNTRY_FOLDERS = {
+    "country_means": "the datasets by country fitted on the means over the Monte Carlo draws",
+    "country_draws": (
+        "the datasets by country fitted on every draw, with gamma fixed at the value "
+        "fitted on the means and the gamma fitted on the draws kept as gamma_fitted "
+        "in global_results.json"
+    ),
+}
+
+
+def country_folders_text(datasets: List[dict]) -> str:
+    """Return a sentence on each folder by country the datasets have, or an empty string."""
+    resolutions = {d["resolution"] for d in datasets}
+    return " ".join(
+        f"{folder}/ holds {text}."
+        for folder, text in COUNTRY_FOLDERS.items()
+        if folder in resolutions
+    )
 
 
 def get_api_url(sandbox: bool) -> str:
@@ -225,17 +251,14 @@ def collect_datasets(input_dir: Path) -> List[dict]:
         if subsector.endswith("_country_collapsed"):
             continue
 
-        # Resolution is encoded in the subsector suffix. We split it out so
-        # the zip lays out cleanly as <sector>/{ir,country,country_unconstrained}/<sub>/
-        if subsector.endswith("_country_unconstrained"):
-            resolution = "country_unconstrained"
-            sub_clean = subsector[: -len("_country_unconstrained")]
-        elif subsector.endswith("_country"):
-            resolution = "country"
-            sub_clean = subsector[: -len("_country")]
-        else:
-            resolution = "ir"
-            sub_clean = subsector
+        # Resolution is encoded in the subsector suffix, and for a dataset by
+        # country so is what it is fitted on. We split it out so the zip lays
+        # out cleanly as <sector>/{ir,country_means,country_draws}/<sub>/
+        resolution, sub_clean = "ir", subsector
+        for suffix in COUNTRY_SUFFIXES:
+            if subsector.endswith(suffix):
+                resolution, sub_clean = suffix[1:], subsector[: -len(suffix)]
+                break
 
         # Find associated files
         stem = csv_path.stem
@@ -426,6 +449,10 @@ def generate_readme(version: str, datasets: List[dict]) -> str:
     if any(d.get("has_quantile") for d in datasets):
         n_columns = 13
         quantile_text = " quantile is the probability of the\ngamma quantile of the row."
+    # The folders by country, where the datasets say what they are fitted on
+    country_text = country_folders_text(datasets)
+    if country_text:
+        country_text = "\n\n" + "\n".join(textwrap.wrap(country_text, 76))
 
     return f"""# Flexible Damage Function Parameters for Climate Impact Assessment
 
@@ -457,7 +484,7 @@ The archive contains sector-specific subdirectories organized by {organized}:
     |   |-- impact_regions.shx
     |   |-- impact_regions.dbf
     |   |-- impact_regions.prj
-{tree}
+{tree}{country_text}
 
 ## Shapefile
 
@@ -659,13 +686,18 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
             "Layers: " + ", ".join(f"`{name}/`" for name in layers) + ". "
             "Resolutions: " + ", ".join(f"`{name}/`" for name in resolutions) + "."
         )
+        country_text = country_folders_text(sector_datasets)
+        if country_text:
+            available += " " + country_text
         layout = f"""  <layer>/<resolution>/<subsector>/
     regional_parameters.csv   # {n_columns} columns, 19 rows per region
     global_results.json       # gamma + SE + 19 quantiles + R^2
     metadata.json             # run config + summary statistics"""
-        # A country dataset for the usage example, the first by name
-        by_name = sorted(sector_datasets, key=lambda d: d["subsector"])
-        example = next((d for d in by_name if d["resolution"] == "country"), by_name[0])
+        # A country dataset for the usage example, the first by name, on means if there is one
+        by_name = sorted(
+            sector_datasets, key=lambda d: (d["resolution"] != "country_means", d["subsector"])
+        )
+        example = next((d for d in by_name if d["resolution"].startswith("country")), by_name[0])
         ex_path = dataset_dir(example).split("/", 1)[1]
 
     return f"""# {sector.title()}: flexible damage function parameters

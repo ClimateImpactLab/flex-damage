@@ -426,6 +426,63 @@ class TestArchive:
             "mortality/valued/ir/allcause",
         ]
 
+    def test_country_variants_are_folders_of_the_archive(self, uploader, temp_dir):
+        """Test that the datasets by country on means and on draws go to folders of their own."""
+        results_dir = temp_dir / "results"
+        results_dir.mkdir()
+        for subsector in ["allcause", "allcause_country_means", "allcause_country_draws"]:
+            name = f"mortality__{subsector}__physical"
+            write_dataset(results_dir, name)
+            sector = {"name": "mortality", "subsector": subsector, "layer": "physical"}
+            if subsector != "allcause":
+                sector["resolution"] = "country"
+            describe_dataset(results_dir, name, sector)
+
+        datasets = uploader.collect_datasets(results_dir)
+        zip_path, _, manifest_json = uploader.build_zip(results_dir, "0.0.0", temp_dir, datasets)
+        entries = json.loads(manifest_json)["datasets"]
+        readme = uploader.generate_readme("0.0.0", datasets)
+        sector_readme = uploader.generate_sector_readme("mortality", datasets)
+
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+        paths = [
+            "mortality/physical/country_draws/allcause/",
+            "mortality/physical/country_means/allcause/",
+            "mortality/physical/ir/allcause/",
+        ]
+        assert sorted(entry["path"] for entry in entries) == paths
+        assert sorted(entry["resolution"] for entry in entries) == [
+            "country_draws", "country_means", "ir"
+        ]
+        assert {entry["subsector"] for entry in entries} == {"allcause"}
+        for path in paths:
+            assert f"flexdamage-parameters-v0.0.0/{path}regional_parameters.csv" in names
+        for text in (readme, sector_readme):
+            assert "country_means/ holds the datasets by country fitted on the means" in " ".join(
+                text.split()
+            )
+            assert "country_draws/ holds the datasets by country fitted on every draw" in " ".join(
+                text.split()
+            )
+        assert 'pd.read_csv("physical/country_means/allcause/regional_parameters.csv")' in sector_readme
+
+    def test_texts_without_country_variants_do_not_name_them(self, uploader, temp_dir):
+        """Test that the texts say nothing of the folders by country that the datasets do not have."""
+        for subsector in ["allcause", "allcause_country"]:
+            name = f"mortality__{subsector}__physical"
+            write_dataset(temp_dir, name)
+            sector = {"name": "mortality", "subsector": subsector, "layer": "physical"}
+            describe_dataset(temp_dir, name, sector)
+
+        datasets = uploader.collect_datasets(temp_dir)
+        texts = uploader.generate_readme("0.0.0", datasets) + uploader.generate_sector_readme(
+            "mortality", datasets
+        )
+
+        assert "country_means" not in texts and "country_draws" not in texts
+        assert 'pd.read_csv("physical/country/allcause/regional_parameters.csv")' in texts
+
     def test_resolution_is_read_from_the_metadata(self, uploader, temp_dir):
         """Test that a subsector without a suffix takes the resolution of its metadata."""
         write_dataset(temp_dir, "labor__combined__physical")
