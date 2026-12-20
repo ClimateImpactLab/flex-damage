@@ -71,7 +71,6 @@ def fit_regional_polynomials(
     Constraints (e.g., beta <= 0 for agriculture) are applied post-estimation.
     """
     min_obs = config.estimation.regional.min_observations
-    ridge = config.estimation.regional.ridge_lambda
 
     # Step 1: Compute sufficient statistics per region
     # y_norm = y * exp(-gamma * log_income)  [numerically stable form]
@@ -103,6 +102,42 @@ def fit_regional_polynomials(
         logger.error(f"Regional SQL failed: {e}")
         logger.error(f"Full SQL:\n{sql}")
         raise
+
+    return fit_regional_from_sums(df, gamma, config)
+
+
+def fit_regional_from_sums(
+    sums: pd.DataFrame,
+    gamma: float,
+    config: RunConfig,
+) -> pd.DataFrame:
+    """
+    Fit regional polynomial coefficients (alpha, beta) from sums by region.
+
+    The sums are those of the query of fit_regional_polynomials. They add over
+    any split of the rows, so the table can come from partial sums.
+
+    Parameters
+    ----------
+    sums : pandas.DataFrame
+        One row per region with the columns region, n, sum_T, sum_T2, sum_T3,
+        sum_T4, sum_y, sum_Ty, sum_T2y and sum_y2, where y is the
+        income-normalized outcome y * exp(-gamma * log_income).
+    gamma : float
+        Income elasticity value the sums were computed with.
+    config : RunConfig
+        Pipeline configuration with constraints and settings.
+
+    Returns
+    -------
+    pandas.DataFrame
+        Regional parameters, as returned by fit_regional_polynomials.
+    """
+    min_obs = config.estimation.regional.min_observations
+    ridge = config.estimation.regional.ridge_lambda
+
+    # Regions with too few rows are left out
+    df = sums[sums["n"] >= min_obs].reset_index(drop=True)
 
     if df.empty:
         logger.warning(f"No regions with >= {min_obs} observations")
