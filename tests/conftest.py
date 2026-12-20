@@ -229,3 +229,104 @@ def draws_config(test_config, temp_dir) -> dict:
     }
     test_config["estimation"]["gamma"].update(dependent="log_abs", trim_percentile=0.05)
     return test_config
+
+
+STORE_YEARS = (2010, 2021)
+STORE_REGIONS = ["AAA.1", "AAA.2", "AAA.3", "BBB.1", "BBB.2.x", "CCC"]
+LABOR_FILES = [
+    "uninteracted_main_model.nc4",
+    "uninteracted_main_model-histclim.nc4",
+    "uninteracted_main_model-wage-levels.nc4",
+    "uninteracted_main_model-histclim-wage-levels.nc4",
+]
+LABOR_VARIABLES = ["rebased", "highriskimpacts", "lowriskimpacts"]
+
+
+def write_leaf_file(path, variables, years, regions, rng, scale=1.0):
+    """Write a file laid out like one of a leaf: variables by year and region, a year per chunk."""
+    import netCDF4
+
+    with netCDF4.Dataset(path, "w") as ds:
+        ds.version = "made_up.2026-12-19"
+        ds.createDimension("year", len(years))
+        ds.createDimension("region", len(regions))
+        ds.createVariable("year", "i4", ("year",))[:] = list(years)
+        labels = ds.createVariable("regions", str, ("region",))
+        for k, region in enumerate(regions):
+            labels[k] = region
+        for name in variables:
+            variable = ds.createVariable(name, "f4", ("year", "region"), chunksizes=(1, len(regions)))
+            variable[:] = (scale * rng.normal(0, 1, (len(years), len(regions)))).astype("float32")
+
+
+@pytest.fixture
+def projection_store(temp_dir) -> dict:
+    """
+    A labor projection store with its temperature file, income store and weights tables.
+
+    Two batches, two rcps, three climate models of which one is a surrogate, two growth
+    models, two ssps: 48 leaves of six regions in three countries, with files from 2008 to
+    2021. One more leaf has a climate model with no temperature series, one leaf lacks a
+    file, and one has a file that ends in 2019.
+    """
+    pytest.importorskip("netCDF4")
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("zarr")
+    rng = np.random.default_rng(12)
+    root = temp_dir / "inputs"
+    store = root / "store"
+    file_years = range(2008, 2022)
+    leaves = [
+        (batch, rcp, gcm, iam, ssp)
+        for batch in ("batch0", "batch1")
+        for rcp in ("rcp45", "rcp85")
+        for gcm in ("CCSM4", "inmcm4", "surrogate_GFDL-CM3_89")
+        for iam in ("high", "low")
+        for ssp in ("SSP2", "SSP3")
+    ] + [("batch0", "rcp45", "MIROC5", "high", "SSP2")]
+    for leaf in leaves:
+        folder = store.joinpath(*leaf)
+        folder.mkdir(parents=True)
+        for name in LABOR_FILES:
+            years = file_years
+            if leaf == ("batch1", "rcp85", "inmcm4", "low", "SSP3") and name == LABOR_FILES[1]:
+                continue
+            if leaf == ("batch1", "rcp45", "CCSM4", "high", "SSP2") and name == LABOR_FILES[0]:
+                years = range(2008, 2020)
+            scale = 1e6 if "wage" in name else 1.0
+            write_leaf_file(folder / name, LABOR_VARIABLES, years, STORE_REGIONS, rng, scale)
+
+    rows = []
+    for rcp, hot in [("rcp45", "pattern27"), ("rcp85", "pattern28")]:
+        for k, gcm in enumerate(["CCSM4", "inmcm4", hot]):
+            for year in range(1999, 2022):
+                anomaly = 0.3 * (k + 1) + (0.03 if rcp == "rcp45" else 0.05) * (year - 1999)
+                rows.append({"year": year, "anomaly": anomaly + 0.01 * rng.normal(),
+                             "gcm": gcm, "scenario": rcp})
+    climate = root / "climate.csv"
+    pd.DataFrame(rows).to_csv(climate, index=False)
+
+    weights = root / "weights"
+    weights.mkdir()
+    for rcp, hot in [("rcp45", "pattern27_89.000*"), ("rcp85", "pattern28_89.000*")]:
+        lines = ["quantile\tmodel\tweight", f"0.1\t{hot}\t0.1", "0.4\tccsm4\t0.5",
+                 "0.6\tinmcm4*\t0.3", "0.9\tmiroc5\t0.1"]
+        table = weights / f"{rcp}_2090_SMME_edited_for_April_2016.tsv"
+        table.write_bytes(("\r".join(lines) + "\r").encode())
+
+    coords = {
+        "ssp": ["SSP2", "SSP3"],
+        "region": ["AAA.1", "AAA.2", "AAA.3", "BBB.1", "BBB.2.x", "ZZZ.1"],
+        "model": ["IIASA GDP", "OECD Env-Growth"],
+        "year": list(range(2010, 2022)),
+    }
+    dims = ("ssp", "region", "model", "year")
+    shape = tuple(len(coords[name]) for name in dims)
+    econ = root / "econ.zarr"
+    xr.Dataset(
+        {"gdppc": (dims, rng.uniform(1e3, 5e4, shape).astype("float32")),
+         "pop": (dims, rng.uniform(1e4, 1e7, shape).astype("float32"))},
+        coords=coords,
+    ).to_zarr(econ)
+    return {"store": store, "climate": climate, "econ": econ, "weights": weights,
+            "leaves": leaves}

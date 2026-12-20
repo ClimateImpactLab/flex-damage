@@ -71,6 +71,7 @@ all = [
 [project.scripts]
 flexdamage = "flexdamage.pipeline:run_pipeline"
 flexdamage-rounds = "flexdamage.estimation.rounds:main"
+flexdamage-build = "flexdamage.build.draws:main"
 
 [project.urls]
 Homepage = "https://github.com/ClimateImpactLab/flex-damage"

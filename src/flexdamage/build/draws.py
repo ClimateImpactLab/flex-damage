@@ -1,0 +1,320 @@
+"""
+Builder of the inputs on every draw of a projection.
+
+A projection store is a tree of leaves, batch/rcp/climate model/growth
+model/ssp. The fits by impact region on every draw read the leaves themselves,
+so their input is not a table of rows but a draws folder that says which
+leaves to read and holds what else a row needs:
+
+    leaves.parquet       one row per leaf: batch, rcp, gcm, iam, ssp, its folder,
+                         its group (the leaves of one rcp and climate model
+                         share their temperature, and are read as one task),
+                         the weight of its climate model, and whether it is
+                         used and why not
+    temperature.parquet  rcp, gcm, year, the temperature anomaly as the
+                         temperature file has it and on the reference period
+    economics.parquet    ssp, iam, year, region, gdppc and pop, on the regions
+                         of the leaves
+    regions.parquet      the regions in the order of the arrays of a leaf, with
+                         their country
+    draws.json           the entry of the folder: sector, layer, outcomes, units,
+                         years, counts, and the sources with their sha256
+
+The builder writes the path it is told, with no date in a name.
+
+Command:
+    flexdamage-build SECTOR --layer LAYER --what ir-draws --store DIR
+        --climate CSV --econ ZARR --weights DIR --out DIR [--workers N]
+        [--absent-as-zero] [--years FIRST LAST]
+"""
+
+import argparse
+import hashlib
+import json
+import logging
+import multiprocessing
+import os
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple, Union
+
+import numpy as np
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from .. import __version__
+from .covariates import (
+    REFERENCE_PERIOD,
+    WEIGHTS_FILE,
+    country_of,
+    income_labels,
+    read_climate,
+    read_income,
+    read_model_weights,
+    temperature_table,
+)
+from .leaves import read_leaf
+from .sectors import SECTORS
+
+logger = logging.getLogger(__name__)
+
+LEAF_KEYS = ["batch", "rcp", "gcm", "iam", "ssp"]
+DRAWS_FILES = ["leaves.parquet", "temperature.parquet", "economics.parquet", "regions.parquet",
+               "draws.json"]
+
+
+def _folders(path: Path) -> List[str]:
+    """Return the names of the folders of a folder, sorted, hidden ones left out."""
+    try:
+        return sorted(
+            entry.name for entry in os.scandir(path)
+            if entry.is_dir() and not entry.name.startswith(".")
+        )
+    except OSError:
+        return []
+
+
+def list_leaves(store: Union[str, Path], files: Sequence[str]) -> pd.DataFrame:
+    """
+    List the leaves of a projection store.
+
+    Parameters
+    ----------
+    store : str or Path
+        Root of the tree, which holds the batch folders.
+    files : sequence of str
+        Files a leaf must have.
+
+    Returns
+    -------
+    pandas.DataFrame
+        One row per leaf: batch, rcp, gcm, iam, ssp, leaf (its folder) and
+        complete (whether it has every file).
+    """
+    rows = []
+    store = Path(store)
+    for batch in (name for name in _folders(store) if name.startswith("batch")):
+        for rcp in _folders(store / batch):
+            for gcm in _folders(store / batch / rcp):
+                for iam in _folders(store / batch / rcp / gcm):
+                    for ssp in _folders(store / batch / rcp / gcm / iam):
+                        leaf = store / batch / rcp / gcm / iam / ssp
+                        complete = all((leaf / name).exists() for name in files)
+                        rows.append([batch, rcp, gcm, iam, ssp, str(leaf), complete])
+    return pd.DataFrame(rows, columns=LEAF_KEYS + ["leaf", "complete"])
+
+
+def _check(args) -> Optional[str]:
+    """Check one leaf in a worker process."""
+    sector, leaf, layer, years = args
+    try:
+        return SECTORS[sector].check_leaf(leaf, layer, years)
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+
+
+def sha256_of(path: Union[str, Path]) -> str:
+    """Return the sha256 of a file, or of the names and contents of the files of a folder."""
+    path = Path(path)
+    digest = hashlib.sha256()
+    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
+    for file in files:
+        if path.is_dir():
+            digest.update(str(file.relative_to(path)).encode())
+        with open(file, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                digest.update(block)
+    return digest.hexdigest()
+
+
+def build_ir_draws(
+    sector: str,
+    layer: str,
+    store: Union[str, Path],
+    climate: Union[str, Path],
+    econ: Union[str, Path],
+    weights: Union[str, Path],
+    out: Union[str, Path],
+    years: Optional[Tuple[int, int]] = None,
+    absent_as_zero: bool = False,
+    workers: int = 1,
+) -> Dict:
+    """
+    Write the draws folder of one sector and layer.
+
+    Parameters
+    ----------
+    sector : str
+        Sector, one of SECTORS.
+    layer : str
+        Layer of the sector, physical or valued.
+    store : str or Path
+        Projection store of the sector.
+    climate : str or Path
+        Temperature file.
+    econ : str or Path
+        Income store.
+    weights : str or Path
+        Folder of the SMME weights tables.
+    out : str or Path
+        Draws folder to write.
+    years : tuple of int, optional
+        First and last year, those of the sector if not given.
+    absent_as_zero : bool
+        Give the weight 0 to a climate model the weights tables do not list.
+    workers : int
+        Processes that check the leaves.
+
+    Returns
+    -------
+    dict
+        The entry of the folder, as written to draws.json.
+    """
+    module = SECTORS[sector]
+    if layer not in module.LAYERS:
+        raise ValueError(f"The sector {sector} has the layers {module.LAYERS}, not {layer}")
+    first, last = years or module.YEARS
+    year_list = list(range(first, last + 1))
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    # The leaves, and which of them hold every year of their files
+    leaves = list_leaves(store, module.FILES[layer])
+    if leaves.empty:
+        raise ValueError(f"No leaf under {store}")
+    jobs = [(sector, leaf, layer, year_list) for leaf in leaves["leaf"]]
+    if workers > 1:
+        context = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
+            reasons = list(pool.map(_check, jobs, chunksize=16))
+    else:
+        reasons = [_check(job) for job in jobs]
+    leaves["reason"] = reasons
+
+    # Temperature of the climate models of each scenario, and their weights
+    models = {rcp: sorted(rows["gcm"].unique()) for rcp, rows in leaves.groupby("rcp")}
+    temperature = temperature_table(read_climate(climate), models, year_list)
+    with_series = set(zip(temperature["rcp"], temperature["gcm"]))
+    no_series = [(rcp, gcm) not in with_series for rcp, gcm in zip(leaves["rcp"], leaves["gcm"])]
+    leaves.loc[np.array(no_series) & leaves["reason"].isna(), "reason"] = "no temperature series"
+    weight_of = {
+        (rcp, gcm): weight
+        for rcp, names in models.items()
+        for gcm, weight in read_model_weights(weights, rcp, names, absent_as_zero).items()
+    }
+    leaves["weight"] = [weight_of[rcp, gcm] for rcp, gcm in zip(leaves["rcp"], leaves["gcm"])]
+    leaves["group"] = leaves["rcp"] + "__" + leaves["gcm"]
+    leaves["usable"] = leaves["reason"].isna()
+    used = leaves[leaves["usable"]]
+    if used.empty:
+        first_reason = leaves["reason"].iloc[0]
+        raise ValueError(f"No leaf under {store} can be used, the first: {first_reason}")
+
+    # The regions, in the order of the arrays of a leaf
+    variable = next(iter(module.VARIABLES.values()))
+    regions = read_leaf(Path(used["leaf"].iloc[0]) / module.FILES[layer][0], [variable], [first])[0]
+    region_table = pd.DataFrame({
+        "position": np.arange(len(regions), dtype="int32"),
+        "region": regions,
+        "country": [country_of(region) for region in regions],
+    })
+
+    # Income and population of each scenario and growth model of the leaves, on those regions
+    schema = pa.schema([("ssp", pa.string()), ("iam", pa.string()), ("year", pa.int32()),
+                        ("region", pa.string()), ("gdppc", pa.float32()), ("pop", pa.float32())])
+    labels = income_labels(econ)
+    part = out / f"economics.parquet.{os.getpid()}.tmp"
+    with pq.ParquetWriter(part, schema, compression="zstd") as writer:
+        for ssp, iam in sorted(set(zip(used["ssp"], used["iam"]))):
+            if ssp not in labels["ssp"] or iam not in labels["iam"]:
+                raise ValueError(f"{econ} has no income for {ssp} and {iam}")
+            store_regions, gdppc, pop = read_income(econ, ssp, iam, year_list)
+            where = {region: k for k, region in enumerate(store_regions)}
+            at = np.array([where.get(region, -1) for region in regions])
+            columns = []
+            for values in (gdppc, pop):
+                on_regions = np.where(at[None, :] >= 0, values[:, np.maximum(at, 0)], np.nan)
+                columns.append(on_regions.astype("float32").ravel())
+            n = len(year_list) * len(regions)
+            writer.write_table(pa.table({
+                "ssp": pa.array([ssp] * n),
+                "iam": pa.array([iam] * n),
+                "year": np.repeat(np.asarray(year_list, dtype="int32"), len(regions)),
+                "region": pa.array(np.tile(regions, len(year_list))),
+                "gdppc": columns[0],
+                "pop": columns[1],
+            }, schema=schema))
+    os.replace(part, out / "economics.parquet")
+
+    leaves.to_parquet(out / "leaves.parquet", index=False)
+    temperature.to_parquet(out / "temperature.parquet", index=False)
+    region_table.to_parquet(out / "regions.parquet", index=False)
+
+    entry = {
+        "sector": sector,
+        "layer": layer,
+        "outcomes": module.VARIABLES,
+        "units": module.UNITS[layer],
+        "per_person": module.PER_PERSON[layer],
+        "years": [first, last],
+        "temperature_reference_period": list(REFERENCE_PERIOD),
+        "store": str(store),
+        "files": list(module.FILES[layer]),
+        "leaves": int(len(leaves)),
+        "leaves_used": int(len(used)),
+        "leaves_not_used": leaves.loc[~leaves["usable"], "reason"].value_counts().to_dict(),
+        "groups": int(used["group"].nunique()),
+        "regions": int(len(regions)),
+        "sources": {
+            "climate": {"path": str(climate), "sha256": sha256_of(climate)},
+            "econ": {"path": str(econ), "sha256": sha256_of(econ)},
+            "weights": {
+                rcp: {"path": str(table), "sha256": sha256_of(table)}
+                for rcp, table in (
+                    (rcp, Path(weights) / WEIGHTS_FILE.format(rcp=rcp)) for rcp in models
+                )
+            },
+        },
+        "builder": {"flexdamage": __version__},
+    }
+    (out / "draws.json").write_text(json.dumps(entry, indent=2))
+    logger.info(
+        f"Draws folder {out}: {entry['leaves_used']} of {entry['leaves']} leaves in "
+        f"{entry['groups']} groups, {entry['regions']} regions"
+    )
+    return entry
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Build an input of a sector from its projection store, from the command line."""
+    from ..utils import setup_logging
+
+    parser = argparse.ArgumentParser(
+        prog="flexdamage-build",
+        description="Build the inputs of a sector from its projection store.",
+    )
+    parser.add_argument("sector", choices=sorted(SECTORS))
+    parser.add_argument("--layer", required=True, choices=["physical", "valued"])
+    parser.add_argument("--what", required=True, choices=["ir-draws"])
+    parser.add_argument("--store", required=True, help="projection store of the sector")
+    parser.add_argument("--climate", required=True, help="temperature file")
+    parser.add_argument("--econ", required=True, help="income store")
+    parser.add_argument("--weights", required=True, help="folder of the SMME weights tables")
+    parser.add_argument("--out", required=True, help="path to write, a folder for ir-draws")
+    parser.add_argument("--years", type=int, nargs=2, metavar=("FIRST", "LAST"))
+    parser.add_argument("--absent-as-zero", action="store_true",
+                        help="weight 0 for a climate model the weights tables do not list")
+    parser.add_argument("--workers", type=int, default=1, help="processes that check the leaves")
+    args = parser.parse_args(argv)
+    setup_logging()
+    build_ir_draws(
+        args.sector, args.layer, args.store, args.climate, args.econ, args.weights, args.out,
+        years=tuple(args.years) if args.years else None,
+        absent_as_zero=args.absent_as_zero, workers=args.workers,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

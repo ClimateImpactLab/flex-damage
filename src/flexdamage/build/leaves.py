@@ -76,6 +76,14 @@ def read_leaf(
     return regions, values, version
 
 
+def leaf_years(path: Union[str, Path]) -> np.ndarray:
+    """Return the years of one file of a leaf."""
+    import h5py
+
+    with h5py.File(path, "r") as f:
+        return np.asarray(f["year"][:]).astype(int)
+
+
 def _text(value) -> str:
     """Return an attribute or a label of a file as text."""
     if isinstance(value, np.ndarray):
