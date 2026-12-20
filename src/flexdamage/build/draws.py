@@ -357,23 +357,29 @@ class DrawsTask:
         by_year = own.set_index("year")[self.temperature].reindex(years).to_numpy(dtype=float)
 
         # Income and population of each ssp and growth model of the group, as arrays by
-        # year and region in the order of the leaves
+        # year and region in the order of the leaves. The table is read one scenario at a
+        # time with its regions as a dictionary, so that no column of labels is held
         position = {label: k for k, label in enumerate(labels)}
-        row_of_year = {year: k for k, year in enumerate(years)}
-        pairs = sorted(set(zip(leaves["ssp"], leaves["iam"])))
-        economics = pq.read_table(
-            folder / "economics.parquet",
-            filters=[("ssp", "in", sorted({ssp for ssp, _ in pairs})),
-                     ("iam", "in", sorted({iam for _, iam in pairs}))],
-        ).to_pandas()
         income = {}
-        for (ssp, iam), rows in economics.groupby(["ssp", "iam"]):
-            at = (rows["year"].map(row_of_year).to_numpy() * n
-                  + rows["region"].map(position).to_numpy())
+        for ssp, iam in sorted(set(zip(leaves["ssp"], leaves["iam"]))):
+            rows = pq.read_table(
+                folder / "economics.parquet",
+                columns=["year", "region", "gdppc", "pop"],
+                filters=[("ssp", "=", ssp), ("iam", "=", iam)],
+                read_dictionary=["region"],
+            )
+            region = rows["region"].unify_dictionaries().combine_chunks()
+            of_label = np.array(
+                [position.get(label, -1) for label in region.dictionary.to_pylist()], dtype="int64"
+            )
+            where = of_label[region.indices.to_numpy(zero_copy_only=False)]
+            year = rows["year"].to_numpy().astype("int64") - years[0]
+            keep = (where >= 0) & (year >= 0) & (year < len(years))
+            at = year[keep] * n + where[keep]
             arrays = []
             for name in ("gdppc", "pop"):
                 values = np.full(n_rows, np.nan, dtype="float32")
-                values[at] = rows[name].to_numpy(dtype="float32")
+                values[at] = rows[name].to_numpy()[keep]
                 arrays.append(pa.array(values))
             income[ssp, iam] = arrays
 

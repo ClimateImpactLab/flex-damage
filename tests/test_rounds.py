@@ -138,6 +138,17 @@ def by_query(config, table, quantiles):
         con.close()
 
 
+class RecordingTask(TableTask):
+    """A table task that writes down the threads and the memory its connection was given."""
+
+    def open(self, con):
+        settings = con.execute(
+            "SELECT current_setting('threads'), current_setting('memory_limit')"
+        ).fetchone()
+        Path(f"{self.path}.settings").write_text(json.dumps([str(value) for value in settings]))
+        super().open(con)
+
+
 @pytest.fixture
 def count_maps(monkeypatch):
     """Count the maps that run in this process, by round."""
@@ -339,6 +350,36 @@ class TestRounds:
         assert_frames(bound[1], by_query(bound_config, table, quantiles), rel=1e-10)
         assert_frames(again[1], free[1], rel=0)
         assert bound[1][0]["constrained"].any() and not again[1][0]["constrained"].any()
+
+    @pytest.mark.parametrize(
+        "memory, workers, threads, limit",
+        [("16384", 4, "2", "2.7 GiB"), ("8192", 2, "4", "2.7 GiB"), ("4096", 1, "8", "2.7 GiB")],
+    )
+    def test_workers_share_the_cpus_and_the_memory_of_the_job(
+        self, draws_config, temp_dir, monkeypatch, memory, workers, threads, limit
+    ):
+        """Test the threads and the memory of each worker, and fewer workers when memory is short."""
+        monkeypatch.setenv("SLURM_CPUS_PER_TASK", "8")
+        monkeypatch.setenv("SLURM_MEM_PER_NODE", memory)
+        monkeypatch.setattr("os.cpu_count", lambda: 64)
+        monkeypatch.delattr("os.sched_getaffinity", raising=False)
+        draws_config["execution"]["memory_limit_gb"] = 200.0
+        config, table = load(draws_config, temp_dir)
+        tasks = [RecordingTask(t.name, t.path) for t in split(table, temp_dir, 4)]
+        seen = []
+        pool = rounds_module.ProcessPoolExecutor
+
+        def recording_pool(max_workers, **more):
+            seen.append(max_workers)
+            return pool(max_workers=max_workers, **more)
+
+        monkeypatch.setattr(rounds_module, "ProcessPoolExecutor", recording_pool)
+
+        Rounds(config, tasks, temp_dir / "run", workers=4)._run("a")
+
+        settings = [json.loads(Path(f"{task.path}.settings").read_text()) for task in tasks]
+        assert seen == ([workers] if workers > 1 else [])
+        assert settings == [[threads, limit]] * 4
 
     def test_inputs_changed_between_rounds(self, draws_config, temp_dir):
         """Test that a task whose file changed after round a stops the reduce of a later round."""

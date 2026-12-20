@@ -77,6 +77,11 @@ logger = logging.getLogger(__name__)
 
 ROUNDS = ("a", "b", "c", "d")
 
+# The least memory a worker of the pool is given, in GB, of which DuckDB has its share and
+# the rest is for the arrays of the task. With less than this for each, fewer workers run
+# at the same time
+MIN_WORKER_GB = 4.0
+
 # Values of GROUPING(abs_bin, year, scenario, region) for the three tables of round a
 KIND_BIN, KIND_MEANS, KIND_REGION = 7, 9, 14
 
@@ -555,6 +560,16 @@ class Rounds:
         todo = [task for task in self.tasks if not self._mapped(round_name, task, settings)]
         logger.info(f"Round {round_name}: {len(todo)} of {len(self.tasks)} tasks to map")
         n_workers = min(self.workers, len(todo))
+        # Each worker has its threads and its share of the memory: no more workers than the
+        # memory can give that share to
+        memory = memory_limit_gb(self.config.execution.memory_limit_gb)
+        by_memory = max(1, int(memory // MIN_WORKER_GB))
+        if n_workers > by_memory:
+            logger.info(
+                f"Round {round_name}: {by_memory} workers, not {n_workers}: "
+                f"{memory:.0f} GB, {MIN_WORKER_GB:.0f} GB at least for each"
+            )
+            n_workers = by_memory
         threads, memory_gb = self._resources(max(1, n_workers))
         jobs = [(round_name, task, folder, settings, threads, memory_gb) for task in todo]
         if n_workers > 1:
