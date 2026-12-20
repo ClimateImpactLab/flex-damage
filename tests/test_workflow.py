@@ -240,6 +240,18 @@ class TestStep:
         assert "== attempt 1," in text and "fitted" in text and "== ended: exit 0," in text
         assert not mark.exists()
 
+    def test_library_paths_of_the_shell_are_not_passed_on(self, tmp_path, monkeypatch):
+        """Test that the command does not get the library paths of the shell, and that the log names them."""
+        monkeypatch.setenv("LD_LIBRARY_PATH", "/software/zlib/lib")
+        monkeypatch.setenv("PYTHONPATH", "/software/other/python")
+        monkeypatch.setenv("KEPT", "yes")
+        code = "import os; print([os.environ.get(n) for n in ('LD_LIBRARY_PATH', 'PYTHONPATH', 'KEPT')])"
+        status, text, _ = self.run(tmp_path, code)
+
+        assert status == 0
+        assert "[None, None, 'yes']" in text
+        assert "== not passed on to the command: LD_LIBRARY_PATH, PYTHONPATH" in text
+
     def test_error_that_is_not_about_memory_is_not_run_again(self, tmp_path):
         """Test that a plain error leaves a mark and that the next attempt exits without running."""
         status, _, mark = self.run(tmp_path, "import sys; print('bad config'); sys.exit(3)")

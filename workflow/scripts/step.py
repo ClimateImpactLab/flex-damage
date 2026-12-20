@@ -9,6 +9,11 @@ under TMPDIR that it removes at the end, sets the thread counts from the CPUs
 of the job, and closes the log with the exit code, the seconds and the peak
 memory of the largest single process.
 
+The command does not get the variables of the shell that launched the
+workflow which change the libraries a program loads (NOT_INHERITED): a job
+takes the whole environment of that shell, with the paths of the modules
+loaded there. The log names the ones left out.
+
 A job is tried again with more memory when it fails. That is meant for a job
 killed for its memory, so this script tells the failures apart:
 
@@ -47,6 +52,8 @@ MEMORY_ERRORS = (
 )
 # How much of the end of the output of the command is searched for them
 TAIL_BYTES = 200_000
+# Variables that change the libraries a program loads, not passed on to the command
+NOT_INHERITED = ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONPATH", "PYTHONHOME")
 
 
 def peak_mb():
@@ -55,9 +62,18 @@ def peak_mb():
     return peak / 1e6 if sys.platform == "darwin" else peak / 1e3
 
 
+def left_out(environ=None):
+    """Return the names of the variables that are set and are not passed on to the command."""
+    environ = os.environ if environ is None else environ
+    return [name for name in NOT_INHERITED if environ.get(name)]
+
+
 def job_environment(cpus, tmp):
-    """Return the environment of the command: its temporary folder and its thread counts."""
-    env = dict(os.environ)
+    """
+    Return the environment of the command: the one of this process without the
+    variables of NOT_INHERITED, with its temporary folder and its thread counts.
+    """
+    env = {name: value for name, value in os.environ.items() if name not in NOT_INHERITED}
     env.update(
         TMPDIR=str(tmp),
         OMP_NUM_THREADS=str(cpus),
@@ -94,6 +110,8 @@ def run(log, attempt, cpus, command):
 
         tmp = tempfile.mkdtemp(prefix="flexdamage.", dir=os.environ.get("TMPDIR") or None)
         say("== command: " + " ".join(command))
+        if left_out():
+            say("== not passed on to the command: " + ", ".join(left_out()))
         start, started = out.tell(), time.time()
         child = subprocess.Popen(
             command, stdout=out, stderr=subprocess.STDOUT, env=job_environment(cpus, tmp)
