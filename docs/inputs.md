@@ -19,6 +19,7 @@ access to that folder.
 
 Each table has one row per scenario (RCP, SSP and economic model), year and
 region. The outcome is the mean over climate models, each with its weight.
+A dataset by country fitted on these means has `_country_means` in its name.
 The configs name the columns they read:
 
 | Column | Meaning |
@@ -34,6 +35,23 @@ The configs name the columns they read:
 Mortality by country names its outcome and temperature with the suffix
 `_model_weighted`. Agriculture valued also has `trading_group`, the column
 its standard error is clustered by.
+
+## Country datasets on every draw
+
+Each dataset by country comes twice. `<name>_country_means` is fitted on the
+means described above. `<name>_country_draws` is fitted on every Monte Carlo
+draw: one row per batch and climate model, with the temperature of the draw's
+own climate model. Energy has no batches, so its rows are climate models.
+This is the fit that release 1.3.1 published as `<name>_country`.
+
+In a dataset on draws gamma is fixed at the value fitted on the means, and the
+gamma fitted on the draws is kept beside it as `gamma_fitted` in
+`global_results.json`. Everything else in its config is that of the dataset on
+means. Agriculture valued keeps SSP2 and SSP3, as its dataset on means does.
+
+The tables per draw are large and are not kept. The configs name them under
+`inputs/<sector>/<layer>/country_draws/`, and `MANIFEST.json` says how each is
+built from the projection outputs.
 
 ## Outcomes by sector and layer
 
