@@ -800,7 +800,7 @@ D(T, Y) = (alpha * T + beta * T^2) * Y^gamma
 |--------|---------|-------|
 | D      | outcome | as above |
 | T      | global mean temperature anomaly | degrees Celsius vs {period_start}-{period_end} climatology |
-| Y      | GDP per capita | 2005 USD PPP per capita |
+| Y      | GDP per capita | 2019 USD PPP per person (gdppc of integration-econ-bc39.zarr) |
 | alpha  | linear coefficient | outcome-units / degC |
 | beta   | quadratic coefficient | outcome-units / degC^2 |
 | gamma  | global income elasticity | dimensionless |
@@ -837,7 +837,7 @@ def median_gamma_rows(df):
 df = pd.read_csv("{ex_path}/regional_parameters.csv")
 df_med = median_gamma_rows(df)
 
-# Compute impact at T=3C, Y=$60,000 (2005 USD PPP), region BRA
+# Compute impact at T=3C, Y=$60,000 (2019 USD PPP), region BRA
 row = df_med[df_med["region"] == "BRA"].iloc[0]
 T, Y = 3.0, 60_000
 D = (row["alpha"] * T + row["beta"] * T**2) * Y ** row["gamma"]

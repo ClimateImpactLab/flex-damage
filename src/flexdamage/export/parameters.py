@@ -348,7 +348,7 @@ D(T, Y) = ({formula}) * Y^gamma
 
 - **D**: outcome (units below).
 - **T**: global mean temperature anomaly in degrees Celsius, relative to the {period_start} to {period_end} climatology.
-- **Y**: GDP per capita, **2005 USD PPP**.
+- **Y**: GDP per capita, **2019 USD PPP** per person (`gdppc` of the CIL store `integration-econ-bc39.zarr`).
 - **alpha**, **beta**: region-specific coefficients in this CSV.
 - **gamma**: globally-fitted income elasticity (single value for this run, see `__global_results.json`).
 

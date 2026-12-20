@@ -15,7 +15,7 @@ where:
 |--------|---------|-------|
 | $D$ | Outcome (damage). Sector-specific (see below) | sector-specific |
 | $T$ | Global mean temperature anomaly (identical across regions) | degrees Celsius above the climatology of the reference period, 2001 to 2010 in release 2.0.0 |
-| $Y$ | GDP per capita | 2005 USD PPP per capita |
+| $Y$ | GDP per capita | 2019 USD PPP per person (`gdppc` of the CIL store `integration-econ-bc39.zarr`) |
 | $\alpha$, $\beta$ | Region-specific linear and quadratic coefficients | $D$-units / °C and $D$-units / °C² |
 | $\gamma$ | Globally-fitted income elasticity | dimensionless |
 
@@ -63,9 +63,17 @@ Sign conventions:
 
 ## Income units
 
-- Variable: GDP per capita.
-- Units: 2005 USD PPP per capita (real, purchasing-power-parity adjusted to 2005 base year).
-- Source: SSP scenario projections from IIASA GDP and OECD Env-Growth IAMs.
+- Variable: GDP per capita, the variable `gdppc` of the CIL socioeconomic
+  store `integration-econ-bc39.zarr`, by impact region, year, SSP and model,
+  used as it is. For a country, the population-weighted mean over its impact
+  regions.
+- Units: 2019 USD PPP per person.
+- Source: the SSP projections of the IIASA GDP and OECD Env-Growth models, as
+  held in that store.
+- Use: apply the parameters with income in this same unit. The regional fit is
+  on $N / Y^{\gamma}$, so an income in another unit, $c$ times this one,
+  multiplies every damage by $c^{\gamma}$. Income in 2005 USD PPP, for example,
+  is about 1/1.29 of this one.
 
 ## Resolution
 

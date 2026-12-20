@@ -18,8 +18,8 @@ elasticity captures adaptation. The damage function is
 
 $$D_{it} = (\alpha_i T_t + \beta_i T_t^2) \cdot Y_{it}^{\gamma}$$
 
-with $T$ in degrees C relative to 2001 to 2010, $Y$ in 2005 USD PPP per
-capita, and outcome units that depend on the sector. See the
+with $T$ in degrees C relative to 2001 to 2010, $Y$ in 2019 USD PPP per
+person (`gdppc` of the CIL store `integration-econ-bc39.zarr`), and outcome units that depend on the sector. See the
 [documentation](https://climateimpactlab.github.io/flex-damage/paper.html)
 for methodology, per-sector units, and parameter format.
 
