@@ -14,7 +14,7 @@ where:
 | Symbol | Meaning | Units |
 |--------|---------|-------|
 | $D$ | Outcome (damage). Sector-specific (see below) | sector-specific |
-| $T$ | Global mean temperature anomaly (identical across regions) | degrees Celsius above the climatology of the reference period, 1986 to 2005 unless the input says otherwise |
+| $T$ | Global mean temperature anomaly (identical across regions) | degrees Celsius above the climatology of the reference period, 2001 to 2010 in release 2.0.0 |
 | $Y$ | GDP per capita | 2005 USD PPP per capita |
 | $\alpha$, $\beta$ | Region-specific linear and quadratic coefficients | $D$-units / °C and $D$-units / °C² |
 | $\gamma$ | Globally-fitted income elasticity | dimensionless |
@@ -51,10 +51,11 @@ Sign conventions:
   within each (rcp, year). Source: the CIL `GMST_damage-function` (GMTanom)
   product.
 - Units: °C.
-- Baseline: the climatology of the reference period of the input, 1986 to
-  2005 unless the input says otherwise. The package does not rebase the
-  temperature. `data.temperature_reference_period` in the config records the
-  period for the output files and must match the input.
+- Baseline: the climatology of the reference period of the input, 2001 to
+  2010 in release 2.0.0. The package does not rebase the temperature.
+  `data.temperature_reference_period` in the config records the period for the
+  output files and must match the input; its default, 1986 to 2005, is the
+  period of release 1.3.1.
   The ensemble-mean anomaly is zero over the baseline period by construction.
 - Scope: global, not regional. Every impact region shares the same $T$ within
   a given (rcp, year); regional variation in damages enters only through the
