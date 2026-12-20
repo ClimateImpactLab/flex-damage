@@ -1,23 +1,80 @@
 name: Deploy docs
 on:
   push:
-    branches: [gh-pages]
+    branches: [main]
+    paths:
+      - docs/**
+      - mkdocs.yml
+      - diagnostics/pages.py
+      - diagnostics/templates/**
+      - diagnostics/check_site.py
+      - .github/workflows/pages.yml
+      - .github/constraints/docs.txt
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release whose figures archive the pages show
+        default: v2.0.0
 permissions:
+  contents: read
   pages: write
   id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: false
+env:
+  TAG: ${{ inputs.tag || 'v2.0.0' }}
 jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r .github/constraints/docs.txt
+      # The figures are made on Midway (diagnostics/midway.sh) and attached to the published release.
+      # Until they are, the build stops here without failing and nothing is deployed.
+      - name: Figures of the release
+        id: figures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --pattern "flexdamage-docs-figures-$TAG.zip" --dir "$RUNNER_TEMP"; then
+            echo "::notice::No flexdamage-docs-figures-$TAG.zip on a published release $TAG yet: nothing deployed"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          unzip -q "$RUNNER_TEMP/flexdamage-docs-figures-$TAG.zip" -d docs
+          FD_DOCS_VERSION="${TAG#v}" python diagnostics/pages.py --site docs
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - if: steps.figures.outputs.ready == 'true'
+        uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.6.42
+      - if: steps.figures.outputs.ready == 'true'
+        run: quarto render docs/paper.qmd --to html
+      - if: steps.figures.outputs.ready == 'true'
+        run: mkdocs build --strict
+      # No local path and no figure made without its files may reach the site
+      - if: steps.figures.outputs.ready == 'true'
+        run: python diagnostics/check_site.py site
+      - if: steps.figures.outputs.ready == 'true'
+        uses: actions/configure-pages@v4
+      - if: steps.figures.outputs.ready == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+    outputs:
+      ready: ${{ steps.figures.outputs.ready }}
   deploy:
+    needs: build
+    if: needs.build.outputs.ready == 'true'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: gh-pages
-      - uses: actions/configure-pages@v4
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: .
       - id: deployment
         uses: actions/deploy-pages@v4

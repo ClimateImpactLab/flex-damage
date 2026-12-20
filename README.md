@@ -1,11 +1,10 @@
 # flex-damage
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19199918.svg)](https://doi.org/10.5281/zenodo.19199918)
-
-[Documentation](https://climateimpactlab.github.io/flex-damage/paper.html) |
-[Developer docs](https://climateimpactlab.github.io/flex-damage/) |
-[Reports](https://c1587s.github.io/flex-damage-reports/) |
-[Parameters on Zenodo](https://zenodo.org/records/19916065)
+[![Docs](https://img.shields.io/badge/Docs-MkDocs-526CFE?logo=materialformkdocs&logoColor=white)](https://climateimpactlab.github.io/flex-damage/)
+[![Developer docs](https://img.shields.io/badge/Developer%20docs-Pipeline%20and%20API-3776AB?logo=python&logoColor=white)](https://climateimpactlab.github.io/flex-damage/#for-developers)
+[![Diagnostics](https://img.shields.io/badge/Diagnostics-2.0.0-526CFE?logo=materialformkdocs&logoColor=white)](https://climateimpactlab.github.io/flex-damage/diagnostics/v2.0.0/)
+[![Parameters](https://img.shields.io/badge/Parameters-10.5281%2Fzenodo.23048638-1682D4?logo=doi&logoColor=white)](https://doi.org/10.5281/zenodo.23048638)
+[![Tests](https://img.shields.io/github/actions/workflow/status/ClimateImpactLab/flex-damage/tests.yml?branch=main&label=Tests&logo=githubactions&logoColor=white)](https://github.com/ClimateImpactLab/flex-damage/actions/workflows/tests.yml)
 
 > Internal tool for the Climate Impact Lab. Runs on the University of
 > Chicago RCC cluster (Midway) with access to CIL project data.
@@ -19,8 +18,8 @@ elasticity captures adaptation. The damage function is
 
 $$D_{it} = (\alpha_i T_t + \beta_i T_t^2) \cdot Y_{it}^{\gamma}$$
 
-with $T$ in °C anomaly, $Y$ in 2005 USD PPP per capita, and outcome units
-that depend on the sector. See the
+with $T$ in degrees C relative to 2001 to 2010, $Y$ in 2005 USD PPP per
+capita, and outcome units that depend on the sector. See the
 [documentation](https://climateimpactlab.github.io/flex-damage/paper.html)
 for methodology, per-sector units, and parameter format.
 
@@ -32,6 +31,12 @@ Released at impact-region (~24k regions) and country resolution:
 - **Mortality**: all-cause all-age
 - **Labor**: combined, high-risk, low-risk
 - **Energy**: total, electricity, non-electricity
+- **Agricultural value**: combined (valued layer)
+
+Results come in a physical layer, in the units of each sector, and a valued
+layer, in dollars. By country, each dataset is fitted both on the means over
+the Monte Carlo draws and on every draw, and a constrained set of parameters
+sits beside the main one.
 
 ## Quick start
 
@@ -40,15 +45,17 @@ git clone https://github.com/ClimateImpactLab/flex-damage.git
 cd flex-damage
 pip install -e .
 
-# Run one sector end-to-end (estimation + parameter export)
+# Fit corn, physical layer, by impact region, and write its parameters
 python scripts/run.py configs/agriculture/corn.yaml
 ```
 
-To regenerate the documentation site after editing docs:
+The inputs of the 2.0.0 configs are on Midway, under
+`/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/`.
 
-```bash
-bash scripts/deploy_docs.sh
-```
+The documentation site is built and deployed to GitHub Pages by
+`.github/workflows/pages.yml`, on every push to `main` that changes the docs.
+The figures of its diagnostics pages are made on Midway with
+`bash diagnostics/midway.sh WORK` and attached to the GitHub release.
 
 ## License
 

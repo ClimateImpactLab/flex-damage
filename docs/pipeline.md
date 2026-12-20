@@ -6,7 +6,7 @@
 python scripts/run.py configs/agriculture/corn.yaml
 ```
 
-## What happens step by step
+## Step by step
 
 ### 1. Standardize
 

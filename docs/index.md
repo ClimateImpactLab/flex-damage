@@ -37,7 +37,7 @@ Damage Function parameter files.
 
 - [Parameters](parameters.md) -- format, download, and usage
 - [Methodology](methodology.md) -- how the parameters were estimated
-- [Reports](reports.md) -- diagnostic reports for each sector
+- [Diagnostics](diagnostics/v2.0.0/index.md) -- maps, curves and the fit of every dataset of release 2.0.0
 
 ## For developers
 

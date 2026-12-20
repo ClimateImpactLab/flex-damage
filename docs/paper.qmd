@@ -29,4 +29,3 @@ mainfont: "Charter, Georgia, serif"
 
 {{< include pipeline.md >}}
 
-{{< include reports.md >}}

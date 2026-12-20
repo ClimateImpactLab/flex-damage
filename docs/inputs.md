@@ -15,7 +15,7 @@ from. The tables are built from the projection outputs outside this repository
 and are not distributed with the package, so running these configs needs
 access to that folder.
 
-## How the tables are built
+## Builders of the tables
 
 The scripts that built these tables are not part of the package. A copy of
 each is kept beside the tables, in
@@ -30,7 +30,7 @@ commands, the projection outputs they read and where its entry is in
 built the inputs of release 1.3.1. They do not build the tables of release
 2.0.0.
 
-## What a table holds
+## Rows and columns of a table
 
 Each table has one row per scenario (RCP, SSP and economic model), year and
 region. The outcome is the mean over climate models, each with its weight.

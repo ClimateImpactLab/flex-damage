@@ -31,7 +31,35 @@ nav:
   - Inputs: inputs.md
   - Parameters: parameters.md
   - Pipeline: pipeline.md
-  - Reports: reports.md
+  - Diagnostics 2.0.0:
+      - Overview: diagnostics/v2.0.0/index.md
+      - Mortality:
+          - "All causes, physical": diagnostics/v2.0.0/mortality-allcause-physical.md
+          - "All causes, valued": diagnostics/v2.0.0/mortality-allcause-valued.md
+      - Labor:
+          - "All workers, physical": diagnostics/v2.0.0/labor-combined-physical.md
+          - "All workers, valued": diagnostics/v2.0.0/labor-combined-valued.md
+          - "High risk, physical": diagnostics/v2.0.0/labor-high-risk-physical.md
+          - "High risk, valued": diagnostics/v2.0.0/labor-high-risk-valued.md
+          - "Low risk, physical": diagnostics/v2.0.0/labor-low-risk-physical.md
+          - "Low risk, valued": diagnostics/v2.0.0/labor-low-risk-valued.md
+      - Energy:
+          - "Total, physical": diagnostics/v2.0.0/energy-total-physical.md
+          - "Total, valued": diagnostics/v2.0.0/energy-total-valued.md
+          - "Electricity, physical": diagnostics/v2.0.0/energy-electricity-physical.md
+          - "Electricity, valued": diagnostics/v2.0.0/energy-electricity-valued.md
+          - "Other fuels, physical": diagnostics/v2.0.0/energy-non-electricity-physical.md
+          - "Other fuels, valued": diagnostics/v2.0.0/energy-non-electricity-valued.md
+      - Agriculture:
+          - "Crops, valued": diagnostics/v2.0.0/agriculture-value-combined-main-spec-valued.md
+          - "Cassava, physical": diagnostics/v2.0.0/agriculture-cassava-physical.md
+          - "Corn, physical": diagnostics/v2.0.0/agriculture-corn-physical.md
+          - "Rice, physical": diagnostics/v2.0.0/agriculture-rice-physical.md
+          - "Sorghum, physical": diagnostics/v2.0.0/agriculture-sorghum-physical.md
+          - "Soy, physical": diagnostics/v2.0.0/agriculture-soy-physical.md
+          - "Wheat, all, physical": diagnostics/v2.0.0/agriculture-wheat-combined-physical.md
+          - "Wheat, spring, physical": diagnostics/v2.0.0/agriculture-wheat-spring-physical.md
+          - "Wheat, winter, physical": diagnostics/v2.0.0/agriculture-wheat-winter-physical.md
   - API Reference: api.md
 
 markdown_extensions:
@@ -53,6 +81,13 @@ markdown_extensions:
       permalink: true
   - attr_list
   - md_in_html
+
+extra_css:
+  - stylesheets/diagnostics.css
+
+# what the docs build adds from the figures archive of the release, not pages
+exclude_docs: |
+  diagnostics/*/values/
 
 extra_javascript:
   - javascripts/mathjax.js
