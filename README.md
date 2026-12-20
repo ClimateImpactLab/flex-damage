@@ -1,11 +1,10 @@
 # flex-damage
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.19199918.svg)](https://doi.org/10.5281/zenodo.19199918)
-
-[Documentation](https://climateimpactlab.github.io/flex-damage/paper.html) |
-[Developer docs](https://climateimpactlab.github.io/flex-damage/) |
-[Diagnostics](https://climateimpactlab.github.io/flex-damage/diagnostics/v2.0.0/) |
-[Parameters on Zenodo](https://zenodo.org/records/19916065)
+[![Docs](https://img.shields.io/badge/Docs-MkDocs-526CFE?logo=materialformkdocs&logoColor=white)](https://climateimpactlab.github.io/flex-damage/)
+[![Developer docs](https://img.shields.io/badge/Developer%20docs-Pipeline%20and%20API-3776AB?logo=python&logoColor=white)](https://climateimpactlab.github.io/flex-damage/#for-developers)
+[![Diagnostics](https://img.shields.io/badge/Diagnostics-2.0.0-526CFE?logo=materialformkdocs&logoColor=white)](https://climateimpactlab.github.io/flex-damage/diagnostics/v2.0.0/)
+[![Parameters](https://img.shields.io/badge/Parameters-10.5281%2Fzenodo.23048638-1682D4?logo=doi&logoColor=white)](https://doi.org/10.5281/zenodo.23048638)
+[![Tests](https://img.shields.io/github/actions/workflow/status/ClimateImpactLab/flex-damage/tests.yml?branch=main&label=Tests&logo=githubactions&logoColor=white)](https://github.com/ClimateImpactLab/flex-damage/actions/workflows/tests.yml)
 
 > Internal tool for the Climate Impact Lab. Runs on the University of
 > Chicago RCC cluster (Midway) with access to CIL project data.
