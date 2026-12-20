@@ -12,6 +12,11 @@ how sensitive it is to temperature. The global parameter $\gamma$
 captures how income moderates impacts: if $\gamma < 0$, richer
 regions experience less damage.
 
+<figure class="fd-figure fd-col2" markdown="span">
+![](figures/methodology/shape_gamma.svg){ loading=lazy }
+<figcaption><strong>The quadratic in temperature sets the shape of a region's curve, and gamma scales it with income.</strong> (a) The response &alpha;T + &beta;T<sup>2</sup> of made-up regions, with the turning point -&alpha;/(2&beta;) as a dot. (b) The factor Y<sup>&gamma;</sup> relative to an income of 10,000 USD, for several values of gamma, on log axes, where its slope is gamma. Illustrative numbers.</figcaption>
+</figure>
+
 This differs from approaches like Carleton et al. (2022), which use
 time-varying global coefficients. Here, spatial heterogeneity is
 explicit through region-specific coefficients, and income effects
@@ -34,6 +39,11 @@ drawn from $N(0, \eta_{ik})$ (the annual noise). $\rho_i$ controls
 the correlation between regional and global $\theta$ draws.
 
 ## Estimation steps
+
+<figure class="fd-figure fd-col2" markdown="span">
+![](figures/methodology/pipeline.svg){ loading=lazy }
+<figcaption><strong>The estimation steps of one run.</strong> One input table and one config give the three result files of a dataset; the numbers are those of the steps below. Each sector, subsector, layer and resolution is a run of its own.</figcaption>
+</figure>
 
 ### 1. Data standardization
 
@@ -80,6 +90,11 @@ reported $\gamma$ outside that range in standard errors, and flag it when
 it is more than 3. For a fixed $\gamma$ the value checked is the fixed
 one. Nothing is truncated: $\gamma$ and its quantiles are not changed.
 The class needs `dependent: log_abs`.
+
+<figure class="fd-figure fd-col2" markdown="span">
+![](figures/methodology/quantiles_band.svg){ loading=lazy }
+<figcaption><strong>The 19 quantiles of gamma and the band of the unit class.</strong> The normal with the fitted gamma and its standard error, its 19 quantiles from probability 0.05 to 0.95, and the band a physical outcome is expected in, below 0: a gamma inside the band is not flagged, one more than 3 standard errors outside it is. Illustrative numbers.</figcaption>
+</figure>
 
 **Code**: [`estimate_gamma()`](https://climateimpactlab.github.io/flex-damage/api/#estimate_gamma)
 
@@ -129,6 +144,11 @@ quadrature: $E_{it} = \sqrt{r_{it}^2 + (s_{it} / Y_{it}^{\gamma})^2}$. A row
 without a spread counts with a spread of zero.
 
 **$\eta_{ik}$**: Standard deviation of $\phi_{it}$.
+
+<figure class="fd-figure fd-col2" markdown="span">
+![](figures/methodology/region_fit.svg){ loading=lazy }
+<figcaption><strong>The error terms of one region.</strong> (a) The outcome divided by Y<sup>&gamma;</sup> against temperature, with the regional quadratic. (b) The size of the residual against temperature, the line &zeta;T through the origin and the spread &plusmn;&eta; around it. (c) The residual of the region against the global residual of the same year and scenario, whose correlation is &rho;. Illustrative numbers.</figcaption>
+</figure>
 
 A run stops when these terms cannot be computed for a region, for example
 when a gamma quantile is so far out that the normalized outcome overflows.

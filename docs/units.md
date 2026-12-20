@@ -100,4 +100,4 @@ End-to-end reproduction (from raw projection-system Monte Carlo outputs
 through to parameters and reports) requires access to the RCC and to the
 shared Climate Impact Lab data directories on Midway. Without that
 access, the codebase can still be inspected, and the published parameters
-and reports can be downloaded directly from Zenodo and the reports site.
+can be downloaded directly from Zenodo.

@@ -4,7 +4,7 @@
 
 [Documentation](https://climateimpactlab.github.io/flex-damage/paper.html) |
 [Developer docs](https://climateimpactlab.github.io/flex-damage/) |
-[Reports](https://c1587s.github.io/flex-damage-reports/) |
+[Diagnostics](https://climateimpactlab.github.io/flex-damage/diagnostics/v2.0.0/) |
 [Parameters on Zenodo](https://zenodo.org/records/19916065)
 
 > Internal tool for the Climate Impact Lab. Runs on the University of
