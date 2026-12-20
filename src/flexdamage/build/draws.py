@@ -271,7 +271,9 @@ def build_ir_draws(
     entry = {
         "sector": sector,
         "layer": layer,
-        "outcomes": module.VARIABLES,
+        "outcomes": {
+            column: module.VARIABLES[name] for column, name in module.COLUMNS[layer].items()
+        },
         "units": module.UNITS[layer],
         "per_person": module.PER_PERSON[layer],
         "years": [first, last],
@@ -407,7 +409,7 @@ class DrawsTask:
              ("y", pa.float32()), ("gdppc", pa.float32()), ("pop", pa.float32()),
              ("leaf_weight", number)] + [(name, text) for name in by_leaf]
         )
-        outcome = self.outcome
+        outcome = module.COLUMNS[layer][self.outcome]
 
         def batches():
             for leaf in leaves.itertuples():

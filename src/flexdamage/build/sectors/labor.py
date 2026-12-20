@@ -47,6 +47,12 @@ VARIABLES = {
     "labor_low_risk": "lowriskimpacts",
 }
 
+# The column of each outcome in the inputs of a layer, as a config names it in columns.y
+COLUMNS = {
+    "physical": {name: name for name in VARIABLES},
+    "valued": {f"{name}_usd_per_person": name for name in VARIABLES},
+}
+
 UNITS = {
     "physical": "minutes per worker per day",
     "valued": "2005 PPP USD per person per year",

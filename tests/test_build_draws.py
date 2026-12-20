@@ -112,6 +112,11 @@ class TestDrawsFolder:
         assert entry == json.loads((temp_dir / "draws" / "draws.json").read_text())
         assert (entry["sector"], entry["layer"], entry["years"]) == ("labor", "physical", [2010, 2021])
         assert entry["units"] == "minutes per worker per day" and entry["per_person"] is False
+        assert entry["outcomes"] == {
+            "labor_combined": "rebased",
+            "labor_high_risk": "highriskimpacts",
+            "labor_low_risk": "lowriskimpacts",
+        }
         assert (entry["leaves"], entry["leaves_used"], entry["groups"], entry["regions"]) == (49, 46, 6, 6)
         assert entry["leaves_not_used"] == {
             "no uninteracted_main_model-histclim.nc4": 1,
@@ -146,6 +151,11 @@ class TestDrawsFolder:
         assert in_scenario.to_numpy() == pytest.approx(0.9)
         valued = build(projection_store, temp_dir / "valued", layer="valued")
         assert valued["leaves_used"] == 48 and valued["per_person"] is True
+        assert sorted(valued["outcomes"]) == [
+            "labor_combined_usd_per_person",
+            "labor_high_risk_usd_per_person",
+            "labor_low_risk_usd_per_person",
+        ]
 
     def test_temperature_and_economics(self, projection_store, temp_dir):
         """Test that temperature and income are those of the readers, on the regions of a leaf."""
@@ -243,8 +253,9 @@ def two_sources(projection_store, test_config, temp_dir):
         columns = {"temperature": "temperature_anomaly_2001_2010", "income": "gdppc",
                    "region": "region", "year": "year", "scenario_columns": ["rcp", "ssp"]}
         from_draws, from_table = copy.deepcopy(test_config), copy.deepcopy(test_config)
+        column = outcome + ("_usd_per_person" if layer == "valued" else "")
         from_draws["data"] = {"source": str(folder), "format": "draws",
-                              "columns": {**columns, "y": outcome, "weight": "pop"}}
+                              "columns": {**columns, "y": column, "weight": "pop"}}
         from_table["data"] = {"source": str(table), "format": "parquet",
                               "columns": {**columns, "y": "outcome", "weight": "weight"}}
         return from_draws, from_table
