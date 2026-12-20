@@ -73,6 +73,16 @@ class TestLaborLeaves:
         assert list(one) == ["labor_low_risk"]
         assert np.array_equal(one["labor_low_risk"], values["labor_low_risk"])
 
+    def test_leaf_values_without_labels(self, projection_store):
+        """Test that a leaf read without its labels gives the same values and no labels."""
+        leaf = projection_store["store"].joinpath("batch0", "rcp85", "CCSM4", "low", "SSP3")
+        _, expected = labor.leaf_values(leaf, "physical", YEARS)
+
+        regions, values = labor.leaf_values(leaf, "physical", YEARS, labels=False)
+
+        assert regions.tolist() == []
+        assert all(np.array_equal(values[name], expected[name]) for name in expected)
+
     def test_check_leaf(self, projection_store):
         """Test why a leaf cannot be used: a file that is not there, or one without a year."""
         store = projection_store["store"]
@@ -336,6 +346,39 @@ class TestDrawsSource:
 
         assert shared == ["a"] * 6 + ["b"] * 6 + ["c"] * 6 and calls == shared + ["d"] * 6
         assert (temp_dir / "test__synthetic__regional_parameters.csv").exists()
+
+    def test_leaf_with_other_regions_stops_the_task(self, two_sources, projection_store, temp_dir):
+        """Test that a first leaf with other labels, or a later one with fewer regions, stops a task."""
+        import duckdb
+
+        from conftest import write_leaf_file
+
+        from_draws, _ = two_sources()
+        path = temp_dir / "draws.yaml"
+        path.write_text(yaml.dump(from_draws))
+        task = next(t for t in draws_tasks(load_config(path)) if t.name == "rcp85__CCSM4")
+        leaves = task._leaves()
+        rng = np.random.default_rng(1)
+
+        def rows_of_the_task():
+            con = duckdb.connect()
+            try:
+                task.open(con)
+                return con.execute("SELECT COUNT(*) FROM standardized").fetchone()[0]
+            finally:
+                con.close()
+
+        assert rows_of_the_task() == 8 * 12 * 5
+        for name in LABOR_FILES[:2]:
+            write_leaf_file(Path(leaves["leaf"].iloc[3]) / name, LABOR_VARIABLES, range(2008, 2022),
+                            STORE_REGIONS[:5], rng)
+        with pytest.raises(Exception, match="does not list the regions"):
+            rows_of_the_task()
+        for name in LABOR_FILES[:2]:
+            write_leaf_file(Path(leaves["leaf"].iloc[0]) / name, LABOR_VARIABLES, range(2008, 2022),
+                            STORE_REGIONS[::-1], rng)
+        with pytest.raises(Exception, match="does not list the regions"):
+            rows_of_the_task()
 
     def test_config_must_fit_the_folder(self, two_sources, temp_dir):
         """Test that a draws folder needs the sums backend and columns it has."""

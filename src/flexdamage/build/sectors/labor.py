@@ -78,6 +78,7 @@ def leaf_values(
     layer: str,
     years: Sequence[int],
     outcomes: Optional[Sequence[str]] = None,
+    labels: bool = True,
 ) -> Tuple[np.ndarray, Dict[str, np.ndarray]]:
     """
     Return the outcomes of one leaf: with climate change less with the historical climate.
@@ -92,18 +93,23 @@ def leaf_values(
         Years of the arrays.
     outcomes : sequence of str, optional
         Outcomes to return, all of VARIABLES if not given.
+    labels : bool
+        Read the region labels of the two files and check that they are the
+        same. Without them the two files must hold as many regions.
 
     Returns
     -------
     tuple
-        The region labels, and each outcome as a float32 array (year, region).
+        The region labels (empty when not read), and each outcome as a float32
+        array (year, region).
     """
     outcomes = list(outcomes) if outcomes is not None else list(VARIABLES)
     names = [VARIABLES[outcome] for outcome in outcomes]
     plain_file, hist_file = FILES[layer]
-    regions, plain, _ = read_leaf(Path(leaf) / plain_file, names, years)
-    hist_regions, hist, _ = read_leaf(Path(leaf) / hist_file, names, years)
-    if not np.array_equal(regions, hist_regions):
+    regions, plain, _ = read_leaf(Path(leaf) / plain_file, names, years, labels)
+    hist_regions, hist, _ = read_leaf(Path(leaf) / hist_file, names, years, labels)
+    same_shape = all(plain[name].shape == hist[name].shape for name in names)
+    if not same_shape or not np.array_equal(regions, hist_regions):
         raise ValueError(
             f"{plain_file} and {hist_file} of {leaf} do not list the same regions in the same order"
         )

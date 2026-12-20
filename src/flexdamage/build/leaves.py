@@ -21,6 +21,7 @@ def read_leaf(
     path: Union[str, Path],
     names: Sequence[str],
     years: Sequence[int],
+    labels: bool = True,
 ) -> Tuple[np.ndarray, Dict[str, np.ndarray], str]:
     """
     Read variables of one file of a leaf on the years asked for.
@@ -33,12 +34,17 @@ def read_leaf(
         Variables to read, each by year and region.
     years : sequence of int
         Years of the arrays. A year the file does not have is missing.
+    labels : bool
+        Read the region labels. They are stored one by one, so reading them
+        takes many more reads of the file than a variable does: a caller that
+        reads many files of one projection reads them once.
 
     Returns
     -------
     tuple
-        The region labels of the file (empty when it has none), the variables
-        as float32 arrays (year, region), and the version attribute of the file.
+        The region labels of the file (empty when it has none or when they are
+        not read), the variables as float32 arrays (year, region), and the
+        version attribute of the file.
     """
     import h5py
 
@@ -46,7 +52,7 @@ def read_leaf(
         file_years = np.asarray(f["year"][:]).astype(int)
         position = {int(year): k for k, year in enumerate(file_years)}
         found = [(i, position[int(year)]) for i, year in enumerate(years) if int(year) in position]
-        if "regions" in f:
+        if labels and "regions" in f:
             regions = np.array([_text(label) for label in f["regions"][:]], dtype=str)
         else:
             regions = np.array([], dtype=str)

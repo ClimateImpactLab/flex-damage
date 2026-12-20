@@ -402,8 +402,15 @@ class DrawsTask:
 
         def batches():
             for leaf in leaves.itertuples():
-                leaf_regions, values = module.leaf_values(leaf.leaf, layer, years, [outcome])
-                if not np.array_equal(leaf_regions, labels):
+                # The labels of the regions are read in the first leaf of the group: reading
+                # them takes far more reads of a file than its values. The others must hold
+                # as many regions
+                first = leaf.leaf_id == 0
+                leaf_regions, values = module.leaf_values(
+                    leaf.leaf, layer, years, [outcome], labels=first
+                )
+                same = np.array_equal(leaf_regions, labels) if first else True
+                if not same or values[outcome].shape[1] != n:
                     raise ValueError(f"{leaf.leaf} does not list the regions of {folder}")
                 gdppc, pop = income[leaf.ssp, leaf.iam]
                 yield pa.record_batch([

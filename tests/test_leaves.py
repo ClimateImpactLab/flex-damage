@@ -86,6 +86,15 @@ class TestReadLeaf:
         assert np.isnan(values["costs_ub"][3]).all() and not np.isnan(values["costs_ub"][1:3]).any()
         assert (values["clip"][0] == 1.0).all() and (values["clip"][2] > 1e36).all()
 
+    def test_without_the_labels(self, leaf_file):
+        """Test that the values are the same when the region labels are not read."""
+        _, with_labels, _ = read_leaf(leaf_file, ["rebased"], [2001, 2002])
+
+        regions, values, version = read_leaf(leaf_file, ["rebased"], [2001, 2002], labels=False)
+
+        assert regions.tolist() == [] and version == "made_up.2026-12-19"
+        assert np.array_equal(values["rebased"], with_labels["rebased"])
+
     def test_variable_must_be_by_year_and_region(self, leaf_file):
         """Test that a variable with another shape is refused."""
         with pytest.raises(ValueError, match="by_age.*not \\(year, region\\)"):
