@@ -131,6 +131,13 @@ def estimate_gamma(
             "gamma_se": comparison["gamma_se"],
         }
 
+    return apply_gamma_settings(result, config)
+
+
+def apply_gamma_settings(result: Dict, config: RunConfig) -> Dict:
+    """Replace a fitted gamma by the one the config fixes and compare it with its band."""
+    gamma_config = config.estimation.gamma
+
     # A gamma fixed by the config replaces the fitted one, which is kept beside it
     if gamma_config.fixed is not None:
         se_keys = ["gamma_se", "gamma_se_iid", "gamma_se_hc1", "gamma_se_clustered"]

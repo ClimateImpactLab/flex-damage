@@ -17,6 +17,8 @@ Key design:
 
 import logging
 import os
+import shutil
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -31,6 +33,7 @@ from .config import RunConfig, load_config
 from .estimation.errors import compute_all_error_terms
 from .estimation.gamma import estimate_gamma, quantile_probabilities
 from .estimation.regional import fit_regional_polynomials
+from .estimation.rounds import Rounds, TableTask
 from .export.parameters import export_parameters
 from .utils import DUCKDB_SHARE, limit_duckdb_memory, memory_limit_gb
 
@@ -131,7 +134,13 @@ class FlexDamagePipeline:
     >>> print(f"Gamma: {result['gamma']:.4f}")
     """
 
-    def __init__(self, config_path: Union[str, Path]):
+    def __init__(
+        self,
+        config_path: Union[str, Path],
+        run_dir: Optional[Union[str, Path]] = None,
+        workers: int = 1,
+        keep: bool = False,
+    ):
         """
         Initialize pipeline from config file.
 
@@ -139,10 +148,21 @@ class FlexDamagePipeline:
         ----------
         config_path : str or Path
             Path to YAML configuration file.
+        run_dir : str or Path, optional
+            Run folder of the sums backend. It keeps the standardized table and the
+            rounds, so that a run that stopped goes on from its last round. Without it
+            the rounds run in a temporary folder.
+        workers : int
+            Processes of the sums backend that map tasks at the same time.
+        keep : bool
+            Keep the partial sums of the gamma round of the sums backend.
         """
         self.config_path = Path(config_path)
         self.config = load_config(config_path)
         self.std_parquet: Optional[str] = None
+        self.run_dir = Path(run_dir) if run_dir else None
+        self.workers = workers
+        self.keep = keep
 
     def run(self) -> Dict:
         """
@@ -175,13 +195,37 @@ class FlexDamagePipeline:
         }
 
         total_start = time.perf_counter()
+        sums = self.config.estimation.gamma.backend == "sums"
+        kept_table = self.run_dir / "standardized.parquet" if sums and self.run_dir else None
+        temp_run_dir = None
 
         try:
             # Step 1: Standardize source data
             with timer("Standardize", logger):
                 start = time.perf_counter()
-                self.std_parquet = standardize(self.config)
+                if kept_table is not None and kept_table.exists():
+                    logger.info(f"Standardized table of the run folder: {kept_table}")
+                    self.std_parquet = str(kept_table)
+                else:
+                    if kept_table is not None:
+                        kept_table.parent.mkdir(parents=True, exist_ok=True)
+                    self.std_parquet = standardize(self.config, kept_table)
                 summary["timings"]["standardize"] = time.perf_counter() - start
+
+            # The sums backend runs the estimation in rounds over the table
+            rounds = None
+            if sums:
+                if self.run_dir is None:
+                    temp_run_dir = tempfile.mkdtemp(
+                        prefix=f"flexdamage_rounds_{self.config.run.name}_"
+                    )
+                rounds = Rounds(
+                    self.config,
+                    [TableTask("table", self.std_parquet)],
+                    self.run_dir or temp_run_dir,
+                    workers=self.workers,
+                    keep=self.keep,
+                )
 
             # Step 2: Load into DuckDB for gamma estimation
             con = duckdb.connect()
@@ -207,7 +251,10 @@ class FlexDamagePipeline:
                 # Step 3: Gamma estimation (sequential, DuckDB uses all cores)
                 with timer("Gamma estimation", logger):
                     start = time.perf_counter()
-                    global_results = estimate_gamma(con, self.config)
+                    if rounds is not None:
+                        global_results = rounds.gamma()
+                    else:
+                        global_results = estimate_gamma(con, self.config)
                     summary["timings"]["gamma"] = time.perf_counter() - start
 
                 gamma_quantiles = global_results["gamma_quantiles"]
@@ -228,7 +275,9 @@ class FlexDamagePipeline:
 
             with timer(f"Regional estimation ({len(gamma_quantiles)} quantiles)", logger):
                 start = time.perf_counter()
-                if n_workers > 1:
+                if rounds is not None:
+                    all_regional = rounds.regional(gamma_quantiles)
+                elif n_workers > 1:
                     all_regional = self._run_parallel(
                         gamma_quantiles, n_workers, threads_per_worker, memory_per_worker
                     )
@@ -266,9 +315,11 @@ class FlexDamagePipeline:
 
         finally:
             # Step 7: Cleanup
-            if self.std_parquet and Path(self.std_parquet).exists():
+            if kept_table is None and self.std_parquet and Path(self.std_parquet).exists():
                 Path(self.std_parquet).unlink()
                 logger.debug(f"Cleaned up temp parquet: {self.std_parquet}")
+            if temp_run_dir is not None:
+                shutil.rmtree(temp_run_dir, ignore_errors=True)
 
         summary["timings"]["total"] = time.perf_counter() - total_start
         summary["status"] = "success"

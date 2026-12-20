@@ -82,8 +82,17 @@ class CellFit:
             xt = x - effect_x and e = (y - effect_y) - gamma * xt. It is not a
             function of the cell sums, so it comes from the rows.
         """
-        scale = self.n_used / (self.n_used - self.n_groups - self.n_years)
-        return float(np.sqrt(scale * sum_squared_scores) / self.sum_wxx)
+        return hc1_standard_error(
+            sum_squared_scores, self.n_used, self.n_groups, self.n_years, self.sum_wxx
+        )
+
+
+def hc1_standard_error(
+    sum_squared_scores: float, n_used: int, n_groups: int, n_years: int, sum_wxx: float
+) -> float:
+    """Return the HC1 standard error from the sum of the squared scores of the rows."""
+    scale = n_used / (n_used - n_groups - n_years)
+    return float(np.sqrt(scale * sum_squared_scores) / sum_wxx)
 
 
 def fit_cells(
