@@ -39,7 +39,6 @@ def t2_gamma(nss, fixed):
             ["band of the unit class", *both(lambda x: _band(x.get("gamma_band")))],
             ["distance outside the band (SE)", *both(lambda x: F((x.get("gamma_band") or {}).get("distance_se") or 0.0))],
             ["flag (more than 3 SE outside)", *both(lambda x: "yes" if (x.get("gamma_band") or {}).get("flag") else "no")],
-            ["gamma with the 1986 to 2005 temperature", *both(lambda x: F((x.get("gamma_comparison") or {}).get("gamma")))],
             ["R2 of the gamma regression", *both(lambda x: F(x.get("r_squared")))],
             ["rows of the gamma regression", *both(lambda x: f"{x.get('n_obs', 0):,}")],
             ["groups of the fixed effect", *both(lambda x: f"{x.get('n_fe_groups', 0):,}")]]

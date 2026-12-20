@@ -80,7 +80,7 @@ d = B["d"]
 ```{python}
 #| label: fig-gamma
 #| classes: fig-col1
-#| fig-cap: "@@F_D1@@ The normal of gamma and its clustered standard error, by impact region (solid) and by country (dashed), with the 19 quantiles the rows of the files use (ticks), the gamma fitted with the 1986 to 2005 temperature (cross) and, for a fixed gamma, the fitted value beside it (diamond). Grey, the band of the unit class. A flag is written beside the ticks when gamma is more than 3 standard errors outside the band."
+#| fig-cap: "@@F_D1@@ The normal of gamma and its clustered standard error, by impact region (solid) and by country (dashed), with the 19 quantiles the rows of the files use (ticks) and, for a fixed gamma, the fitted value beside it (diamond). Grey, the band of the unit class. A flag is written beside the ticks when gamma is more than 3 standard errors outside the band."
 FD.gamma_panel(d, {"ir": B["A_ir"], "country": B["A_country"]});
 ```
 
