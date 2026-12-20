@@ -2,8 +2,156 @@
 
 ## Running
 
+One config:
+
 ```bash
 python scripts/run.py configs/agriculture/corn.yaml
+```
+
+The configs of a release, those that set `sector.layer`, hold no fixed path.
+`data.source` is the path of the table under the inputs folder
+(`agriculture/physical/ir/corn_ir_weighted.parquet`), and the output folders
+are `results` and `parameters`. All three are read from the folder the command
+is given from, so one of these configs is run by hand from a folder that links
+the inputs:
+
+```bash
+mkdir run && cd run
+ln -s /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture agriculture
+python ../scripts/run.py ../configs/agriculture/corn.yaml
+```
+
+## Running a release
+
+A release is every dataset of `configs/` fitted in two runs, `unconstrained`
+and `constrained`, then checked, set beside the earlier release and packed.
+The folder `workflow/` does it with one command of
+[Snakemake](https://snakemake.readthedocs.io), which submits one Slurm job per
+step and keeps a record of each.
+
+### The steps
+
+| Rule | For each | What it does |
+|---|---|---|
+| `link_input` | input table | links the table of the earlier release into `inputs/` |
+| `hash_input` | input table | computes its sha256 and stops if it is not the one of the `MANIFEST.json` of the earlier release |
+| `manifest` | release | writes `inputs/MANIFEST.json` |
+| `variant` | dataset and run | writes the config of the fit: the config of the repository with the inputs folder, the folder of the fit and the constraints of the run |
+| `fit` | dataset and run | runs the pipeline and writes `fit.json`, the record of the fit |
+| `finalize` | release | places the files of every fit in `parameters/<run>/` |
+| `check` | release | checks the files, their names, the version and the gamma of each dataset in both runs |
+| `compare` | release | writes the largest difference of every quantity from the earlier release |
+| `archive` | release | builds the two archives, their readme and their manifest |
+| `record` | release | gathers the time and memory of every job, the versions and the table of the datasets |
+
+A dataset fitted on every draw takes its gamma from the same dataset fitted on
+means in the same run, so that fit comes first. The tables per draw are removed
+when the fits that read them have ended. Release 2.0.0 did not keep its own, so
+until they are built again a release is run on the means, with `samples=means`.
+
+### The two environments
+
+Snakemake and its Slurm plugin run in one Python environment
+(`snakemake==9.27.2`, `snakemake-executor-plugin-slurm==2.8.0`). The fits run
+in the environment of the release, with the dependencies of the package at the
+versions the parameters are fitted with. The key `python` names the Python of
+that environment, and every command of a rule runs with it. They are apart
+because the plugin asks for a newer numpy than the one of the release.
+
+### The config
+
+`workflow/config/release.yaml` says what is made and where. A key of its first
+level can also be given on the command line, after `--config`.
+
+| Key | Meaning |
+|---|---|
+| `version` | version of the release; `check` asks that the files were written by it |
+| `place` | folder of the release |
+| `work` | folder of what is not published: the config and the folder of each fit |
+| `runs` | the two runs and the constraint preset of each |
+| `sectors`, `subsectors`, `samples`, `resolutions` | the datasets to make; empty means all. `samples` is `means` or `draws`, `resolutions` is `ir` or `country` |
+| `python` | Python of the release environment |
+| `inputs.reference` | inputs folder of the earlier release, which the tables are linked to |
+| `compare` | parameters folder of the earlier release, the tolerances, and `strict` to fail when a dataset is outside them |
+| `commit` | commit of the library, for a copy of the repository without git |
+
+### The commands
+
+On Midway, from the root of the repository, inside `tmux`:
+
+```bash
+P="--workflow-profile workflow/profiles/midway"
+C="python=/path/to/release-env/bin/python samples=means"
+
+# The table of the jobs, with the CPUs, memory, time and partition of each. Nothing is submitted
+snakemake jobs --quiet all $P --config $C
+
+# The jobs Snakemake would submit. Nothing is submitted
+snakemake -n $P --config $C
+
+# The release
+snakemake $P --config $C
+```
+
+One sector or one dataset, into a folder of its own:
+
+```bash
+snakemake $P --config $C sectors=energy subsectors=total place=/path/to/test/place work=/path/to/test/work
+```
+
+`--config` takes every word that follows it, so a target such as `jobs` goes
+before it.
+
+The same command again runs only what is missing: after a failure, or after a
+stop, the fits that ended are kept. A table or a config that changed runs its
+fits again, and what follows them. A change of the code does not: remove the
+`fit.json` of a fit to have it run again.
+
+The small release of the tests runs on a laptop in a few minutes, on made-up
+tables, into `test-release/`:
+
+```bash
+snakemake --cores 4 --configfile workflow/config/test.yaml
+```
+
+### What a job asks
+
+`workflow/config/resources.yaml` holds the CPUs, memory and time limit of every
+rule, with entries for the datasets that need more. A job goes to the first of
+the partitions `caslake`, `cil` and `amd` that holds its CPUs and its memory,
+with the account `cil` and a QOS equal to the partition.
+
+A job killed for its memory is submitted again with 1.5 times the memory, up to
+the largest node, three attempts in all. A job that fails for another reason is
+not run again: its log says why.
+
+### Where things are
+
+Under `place`:
+
+| Path | What |
+|---|---|
+| `inputs/` | the tables, and `MANIFEST.json` with the sha256 of each |
+| `parameters/<run>/` | the four files of every dataset |
+| `release/` | the two archives, `README.md` and `manifest.json` |
+| `logs/<rule>/` | one log per job. Each attempt starts with its node, Slurm job, partition, CPUs and memory, and ends with the exit code, the seconds and the peak memory |
+| `benchmarks/<rule>/` | the time and memory of each job, as Snakemake measures them |
+| `record/check.txt` | what the check found |
+| `record/compare_largest.tsv` | one line per quantity: its largest difference from the earlier release, the dataset that has it, and its tolerance |
+| `record/compare.tsv` | the same by dataset and run |
+| `record/provenance/<run>/<dataset>.json` | the record of each fit: the sha256 of its input, config and files, the commit, the versions of the packages, the Slurm job, the gamma, the regions, the time and the memory |
+| `record/benchmarks.tsv`, `versions.json`, `datasets.tsv` | every job in one table, the versions of the run, and the datasets |
+
+Under `work`: `variants/` (the config of each fit), `fits/` (the folder of
+each fit, with its `fit.json`), `jobs.tsv` and `.snakemake/`, where Snakemake
+keeps its own files and the output of the Slurm jobs. The log of each launch
+is in `.snakemake/log/` of the folder the command is given from.
+
+The report of a run, one HTML file with the jobs, their times and the tables of
+the checks. A path that is not absolute is taken under `work`:
+
+```bash
+snakemake --report report.html $P --config $C
 ```
 
 ## Step by step

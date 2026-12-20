@@ -1,0 +1,49 @@
+# Release 2.1.0: what the workflow makes, and where.
+
+version: 2.1.0
+
+# The release: inputs/, parameters/<run>/, release/, logs/, benchmarks/, record/
+place: /project/cil/gcp/flex_damage_funcs/v2.1.0
+
+# What is not published: the variants of the configs, the folder of each fit,
+# and the folder Snakemake keeps of the run
+work: /project/cil/home_dirs/scadavidsanchez/flexdamage-v21-work/workflow
+
+# The configs of the datasets and the request of every job, in the repository
+configs: configs
+resources: workflow/config/resources.yaml
+
+# The runs and the constraint preset of each. The first is the main run
+runs:
+  unconstrained: none
+  constrained: bounds
+
+# The datasets of the release. Empty: every value of the configs.
+# samples is means or draws, resolutions is ir or country
+sectors: []
+subsectors: []
+samples: []
+resolutions: []
+
+# The Python that runs the fits and every other command of a rule: the one of
+# the release environment, so the results do not depend on what Snakemake and
+# its Slurm plugin need. Empty: the Python that runs Snakemake
+python:
+
+# The tables that do not change are linked to this folder, and their sha256
+# must be the one of its MANIFEST.json
+inputs:
+  reference: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs
+
+# The parameters of the earlier release the new ones are set beside. The
+# largest difference of every quantity is always written. The tolerances say
+# which datasets are listed as different, and with strict the step fails then.
+# They are about ten times what two fits of the same tables with the same code
+# differ by: energy total of 2.0.0 fitted again gave 8e-10 on gamma, 6e-7 on
+# its standard error and 1.4e-6 on a column
+compare:
+  reference: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
+  gamma: 1.0e-8
+  gamma_se: 1.0e-5
+  parameters: 1.0e-5
+  strict: false

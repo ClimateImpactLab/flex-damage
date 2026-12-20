@@ -1,0 +1,42 @@
+# What every job asks, and the partition it goes to.
+
+# The partitions, in the order they are tried: a job goes to the first that
+# holds its CPUs and its memory. Memory in GB of the smallest node.
+partitions:
+  caslake: {cpus: 48, mem_gb: 168}
+  cil: {cpus: 64, mem_gb: 250}
+  amd: {cpus: 128, mem_gb: 250}
+
+# A job that fails is tried again with its memory times the factor, up to the
+# largest node. Only a job killed for its memory runs again: see step.py
+retry:
+  attempts: 3
+  memory_factor: 1.5
+
+# The request of each rule. The entries of a rule are read in order, and a
+# later entry that matches replaces the fields it sets.
+rules:
+  fit:
+    # by impact region on means: the largest single process held 32 GB
+    # (mortality physical), the gamma step took 2.3 to 5.2 hours on one core
+    - {cpus: 4, mem_gb: 64, hours: 14}
+    - {where: {sector: agriculture_value, resolution: ir, sample: means}, hours: 30}
+    # by country on means a fit is under a minute
+    - {where: {resolution: country, sample: means}, cpus: 2, mem_gb: 8, hours: 1}
+    # by country on every draw: the requests of release 2.0.0, where the
+    # largest fit reached about 220 GB
+    - {where: {resolution: country, sample: draws}, cpus: 16, mem_gb: 110, hours: 3}
+    - {where: {resolution: country, sample: draws, sector: mortality, layer: physical}, mem_gb: 240, hours: 6}
+    - {where: {resolution: country, sample: draws, sector: mortality, layer: valued}, mem_gb: 200, hours: 6}
+    - {where: {resolution: country, sample: draws, sector: labor}, mem_gb: 200, hours: 4}
+    - {where: {resolution: country, sample: draws, sector: agriculture_value}, mem_gb: 140}
+    - {where: {resolution: country, sample: draws, sector: agriculture, subsector: corn}, mem_gb: 140}
+    - {where: {resolution: country, sample: draws, sector: agriculture, subsector: [wheat_spring, wheat_winter]}, mem_gb: 80, hours: 2}
+    - {where: {resolution: country, sample: draws, sector: energy}, cpus: 4, mem_gb: 16, hours: 0.5}
+  link_input: {cpus: 1, mem_gb: 4, hours: 0.5}
+  hash_input: {cpus: 2, mem_gb: 8, hours: 1}
+  manifest: {cpus: 1, mem_gb: 4, hours: 0.5}
+  finalize: {cpus: 2, mem_gb: 8, hours: 1}
+  check: {cpus: 2, mem_gb: 8, hours: 1}
+  archive: {cpus: 4, mem_gb: 16, hours: 1}
+  record: {cpus: 1, mem_gb: 4, hours: 0.5}

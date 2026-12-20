@@ -1,0 +1,30 @@
+# The workflow of a release: from the inputs to the archive.
+#
+#   snakemake --cores 4 --configfile workflow/config/test.yaml        the small release of the tests
+#   snakemake --workflow-profile workflow/profiles/midway             a release on Midway
+#   snakemake -n ...                                                  the jobs, nothing run
+#   snakemake jobs ...                                                the table of the jobs and their requests
+
+import os
+
+configfile: os.path.join(workflow.basedir, "config", "release.yaml")
+
+
+include: "rules/common.smk"
+
+
+workdir: str(WORK)
+
+
+include: "rules/inputs.smk"
+include: "rules/fit.smk"
+include: "rules/release.smk"
+
+
+rule all:
+    default_target: True
+    input:
+        ARCHIVE,
+        MANIFEST,
+        RECORDS,
+        COMPARE,

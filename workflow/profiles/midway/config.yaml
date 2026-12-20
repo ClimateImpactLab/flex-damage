@@ -1,0 +1,21 @@
+# Midway: every job is a Slurm job of the account cil.
+#
+# A job has one partition, set by the workflow from its CPUs and its memory
+# (workflow/config/resources.yaml), and its QOS is the name of that partition:
+# Midway asks for a QOS equal to the partition and refuses a list of partitions.
+
+executor: slurm
+jobs: 40
+default-resources:
+  slurm_account: cil
+  mem_mb: 4000
+  runtime: 30
+retries: 2
+latency-wait: 120
+rerun-incomplete: true
+rerun-triggers: [mtime, input]
+keep-going: true
+printshellcmds: true
+benchmark-extended: true
+slurm-keep-successful-logs: true
+slurm-delete-logfiles-older-than: 0
