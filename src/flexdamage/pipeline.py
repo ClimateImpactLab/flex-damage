@@ -27,6 +27,7 @@ from typing import Dict, List, Optional, Tuple, Union
 import duckdb
 import pandas as pd
 
+from .build.draws import draws_tasks
 from .build.standardize import standardize
 from .config import RunConfig, load_config
 from .estimation.errors import compute_all_error_terms
@@ -195,20 +196,27 @@ class FlexDamagePipeline:
 
         total_start = time.perf_counter()
         sums = self.config.estimation.gamma.backend == "sums"
-        kept_table = self.run_dir / "standardized.parquet" if sums and self.run_dir else None
+        # A draws folder is read leaf by leaf: there is no table to standardize
+        draws = self.config.data.format == "draws"
+        keeps_table = sums and self.run_dir and not draws
+        kept_table = self.run_dir / "standardized.parquet" if keeps_table else None
         temp_run_dir = None
 
         try:
             # Step 1: Standardize source data
             with timer("Standardize", logger):
                 start = time.perf_counter()
-                if kept_table is not None and kept_table.exists():
+                if draws:
+                    tasks = draws_tasks(self.config)
+                elif kept_table is not None and kept_table.exists():
                     logger.info(f"Standardized table of the run folder: {kept_table}")
                     self.std_parquet = str(kept_table)
                 else:
                     if kept_table is not None:
                         kept_table.parent.mkdir(parents=True, exist_ok=True)
                     self.std_parquet = standardize(self.config, kept_table)
+                if not draws:
+                    tasks = [TableTask("table", self.std_parquet)]
                 summary["timings"]["standardize"] = time.perf_counter() - start
 
             # The sums backend runs the estimation in rounds over the table
@@ -220,7 +228,7 @@ class FlexDamagePipeline:
                     )
                 rounds = Rounds(
                     self.config,
-                    [TableTask("table", self.std_parquet)],
+                    tasks,
                     self.run_dir or temp_run_dir,
                     workers=self.workers,
                     keep=self.keep,
@@ -233,19 +241,20 @@ class FlexDamagePipeline:
             limit_duckdb_memory(con, self.config.execution.memory_limit_gb)
 
             try:
-                con.execute(f"""
-                    CREATE VIEW standardized AS
-                    SELECT * FROM read_parquet('{self.std_parquet}')
-                """)
+                if not draws:
+                    con.execute(f"""
+                        CREATE VIEW standardized AS
+                        SELECT * FROM read_parquet('{self.std_parquet}')
+                    """)
 
-                stats = con.execute("""
-                    SELECT COUNT(*), COUNT(DISTINCT region)
-                    FROM standardized
-                """).fetchone()
+                    stats = con.execute("""
+                        SELECT COUNT(*), COUNT(DISTINCT region)
+                        FROM standardized
+                    """).fetchone()
 
-                summary["n_observations"] = stats[0]
-                summary["n_regions"] = stats[1]
-                logger.info(f"Loaded: {stats[0]:,} observations, {stats[1]:,} regions")
+                    summary["n_observations"] = stats[0]
+                    summary["n_regions"] = stats[1]
+                    logger.info(f"Loaded: {stats[0]:,} observations, {stats[1]:,} regions")
 
                 # Step 3: Gamma estimation (sequential, DuckDB uses all cores)
                 with timer("Gamma estimation", logger):
@@ -255,6 +264,9 @@ class FlexDamagePipeline:
                     else:
                         global_results = estimate_gamma(con, self.config)
                     summary["timings"]["gamma"] = time.perf_counter() - start
+
+                if draws:
+                    summary["n_observations"], summary["n_regions"] = rounds.counts()
 
                 gamma_quantiles = global_results["gamma_quantiles"]
                 summary["gamma"] = global_results["gamma"]

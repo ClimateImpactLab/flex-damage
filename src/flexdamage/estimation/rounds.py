@@ -16,7 +16,9 @@ the tasks and solves. Four rounds, each needing the result of the one before:
 A task is anything with a name, the list of the files it reads (inputs) and a
 method that makes its rows the relation 'standardized' of a DuckDB connection
 (open). The rows have the columns of the standardized parquet. TableTask is a
-standardized parquet.
+standardized parquet. The tasks of a draws folder (build.draws) stream the
+leaves of a projection, which is why the map of a round is one query: the rows
+pass once.
 
 The run folder holds, per round, partials/<task>.parquet with its record
 <task>.json, the reduced tables and result.json. A round whose result is
@@ -452,6 +454,11 @@ class Rounds:
         self._run("a")
         self._run("b")
         self._map("c")
+
+    def counts(self):
+        """Return the rows and the regions of the tasks, counted by round a."""
+        regions = pq.read_metadata(self.run_dir / "a" / "regions.parquet").num_rows
+        return self._need("a")["n_rows"], regions
 
     def regional(self, gamma_quantiles: Optional[Sequence[float]] = None) -> List[pd.DataFrame]:
         """
@@ -995,12 +1002,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     config = load_config(args.config)
     if config.estimation.gamma.backend != "sums":
         parser.error("the config does not set estimation.gamma.backend to sums")
-    table = Path(args.run_dir) / "standardized.parquet"
-    if not table.exists():
-        table.parent.mkdir(parents=True, exist_ok=True)
-        standardize(config, table)
-    rounds = Rounds(config, [TableTask("table", str(table))], args.run_dir,
-                    workers=args.workers, keep=args.keep)
+    if config.data.format == "draws":
+        from ..build.draws import draws_tasks
+
+        tasks = draws_tasks(config)
+    else:
+        table = Path(args.run_dir) / "standardized.parquet"
+        if not table.exists():
+            table.parent.mkdir(parents=True, exist_ok=True)
+            standardize(config, table)
+        tasks = [TableTask("table", str(table))]
+    rounds = Rounds(config, tasks, args.run_dir, workers=args.workers, keep=args.keep)
     if args.command == "sums":
         rounds.sums()
     elif args.command == "map":

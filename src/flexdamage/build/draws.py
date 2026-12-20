@@ -9,8 +9,11 @@ leaves to read and holds what else a row needs:
     leaves.parquet       one row per leaf: batch, rcp, gcm, iam, ssp, its folder,
                          its group (the leaves of one rcp and climate model
                          share their temperature, and are read as one task),
-                         the weight of its climate model, and whether it is
-                         used and why not
+                         whether it is used and why not, the weight of its
+                         climate model, and its own weight: that of its model
+                         over the leaves of the model in its scenario (rcp, ssp
+                         and iam), so that a model keeps its weight however
+                         many batches it has
     temperature.parquet  rcp, gcm, year, the temperature anomaly as the
                          temperature file has it and on the reference period
     economics.parquet    ssp, iam, year, region, gdppc and pop, on the regions
@@ -21,6 +24,12 @@ leaves to read and holds what else a row needs:
                          years, counts, and the sources with their sha256
 
 The builder writes the path it is told, with no date in a name.
+
+A config reads a draws folder with data.format draws and the sums backend:
+data.source is the folder, columns.y one of its outcomes, columns.temperature a
+column of temperature.parquet, and the weight of a row is its population times
+the weight of its leaf. draws_tasks gives the tasks of the rounds, one per group,
+which stream their leaves: the rows are never stored.
 
 Command:
     flexdamage-build SECTOR --layer LAYER --what ir-draws --store DIR
@@ -35,6 +44,7 @@ import logging
 import multiprocessing
 import os
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
@@ -183,14 +193,18 @@ def build_ir_draws(
     leaves = list_leaves(store, module.FILES[layer])
     if leaves.empty:
         raise ValueError(f"No leaf under {store}")
-    jobs = [(sector, leaf, layer, year_list) for leaf in leaves["leaf"]]
+    in_scenarios = np.ones(len(leaves), dtype=bool)
+    for key, allowed in getattr(module, "SCENARIOS", {}).items():
+        in_scenarios &= leaves[key].isin(allowed).to_numpy()
+    jobs = [(sector, leaf, layer, year_list) for leaf in leaves.loc[in_scenarios, "leaf"]]
     if workers > 1:
         context = multiprocessing.get_context("spawn")
         with ProcessPoolExecutor(max_workers=workers, mp_context=context) as pool:
             reasons = list(pool.map(_check, jobs, chunksize=16))
     else:
         reasons = [_check(job) for job in jobs]
-    leaves["reason"] = reasons
+    leaves["reason"] = "scenario not used"
+    leaves.loc[in_scenarios, "reason"] = reasons
 
     # Temperature of the climate models of each scenario, and their weights
     models = {rcp: sorted(rows["gcm"].unique()) for rcp, rows in leaves.groupby("rcp")}
@@ -206,6 +220,9 @@ def build_ir_draws(
     leaves["weight"] = [weight_of[rcp, gcm] for rcp, gcm in zip(leaves["rcp"], leaves["gcm"])]
     leaves["group"] = leaves["rcp"] + "__" + leaves["gcm"]
     leaves["usable"] = leaves["reason"].isna()
+    # A climate model keeps its weight however many leaves it has in a scenario
+    in_model = leaves[leaves["usable"]].groupby(["rcp", "ssp", "iam", "gcm"])["leaf"]
+    leaves["leaf_weight"] = leaves["weight"] / in_model.transform("size")
     used = leaves[leaves["usable"]]
     if used.empty:
         first_reason = leaves["reason"].iloc[0]
@@ -284,6 +301,201 @@ def build_ir_draws(
         f"{entry['groups']} groups, {entry['regions']} regions"
     )
     return entry
+
+
+@dataclass(frozen=True)
+class DrawsTask:
+    """
+    A task of the rounds whose rows are the leaves of one group of a draws folder.
+
+    The leaves are read one after the other and handed to DuckDB as they come,
+    with their temperature, income and population beside the outcome.
+    """
+
+    name: str
+    folder: str
+    outcome: str
+    temperature: str
+    scenario_columns: Tuple[str, ...] = ()
+    cluster: Optional[str] = None
+
+    def _entry(self) -> Dict:
+        return json.loads((Path(self.folder) / "draws.json").read_text())
+
+    def _leaves(self) -> pd.DataFrame:
+        leaves = pd.read_parquet(Path(self.folder) / "leaves.parquet")
+        leaves = leaves[leaves["usable"] & (leaves["group"] == self.name)]
+        return leaves.sort_values(LEAF_KEYS, ignore_index=True)
+
+    def inputs(self) -> List[List]:
+        """Return the files of the leaves of the group with their sizes and modification times."""
+        files = self._entry()["files"]
+        out = []
+        for leaf in self._leaves()["leaf"]:
+            for name in files:
+                stat = os.stat(Path(leaf) / name)
+                out.append([str(Path(leaf) / name), stat.st_size, stat.st_mtime_ns])
+        return out
+
+    def open(self, con) -> None:
+        """Make the rows of the leaves of the group the relation 'standardized'."""
+        entry = self._entry()
+        module = SECTORS[entry["sector"]]
+        layer = entry["layer"]
+        years = list(range(entry["years"][0], entry["years"][1] + 1))
+        folder = Path(self.folder)
+        leaves = self._leaves()
+        leaves["leaf_id"] = np.arange(len(leaves), dtype="int32")
+        regions = pd.read_parquet(folder / "regions.parquet").sort_values("position")
+        labels = regions["region"].to_numpy(dtype=str)
+        n, n_rows = len(labels), len(labels) * len(years)
+
+        # The leaves of a group share their scenario and climate model, so their temperature
+        temperature = pd.read_parquet(folder / "temperature.parquet")
+        rcp, gcm = leaves["rcp"].iloc[0], leaves["gcm"].iloc[0]
+        own = temperature[(temperature["rcp"] == rcp) & (temperature["gcm"] == gcm)]
+        by_year = own.set_index("year")[self.temperature].reindex(years).to_numpy(dtype=float)
+
+        # Income and population of each ssp and growth model of the group, as arrays by
+        # year and region in the order of the leaves
+        position = {label: k for k, label in enumerate(labels)}
+        row_of_year = {year: k for k, year in enumerate(years)}
+        pairs = sorted(set(zip(leaves["ssp"], leaves["iam"])))
+        economics = pq.read_table(
+            folder / "economics.parquet",
+            filters=[("ssp", "in", sorted({ssp for ssp, _ in pairs})),
+                     ("iam", "in", sorted({iam for _, iam in pairs}))],
+        ).to_pandas()
+        income = {}
+        for (ssp, iam), rows in economics.groupby(["ssp", "iam"]):
+            at = (rows["year"].map(row_of_year).to_numpy() * n
+                  + rows["region"].map(position).to_numpy())
+            arrays = []
+            for name in ("gdppc", "pop"):
+                values = np.full(n_rows, np.nan, dtype="float32")
+                values[at] = rows[name].to_numpy(dtype="float32")
+                arrays.append(pa.array(values))
+            income[ssp, iam] = arrays
+
+        # The columns that every leaf of the group shares are made once
+        tiled = pa.array(np.tile(np.arange(n, dtype="int32"), len(years)))
+        shared = {
+            "region": pa.DictionaryArray.from_arrays(tiled, pa.array(labels)),
+            "country": pa.DictionaryArray.from_arrays(
+                tiled, pa.array(regions["country"].to_numpy(dtype=str))
+            ),
+            "year": pa.array(np.repeat(np.asarray(years, dtype="int32"), n)),
+            "T": pa.array(np.repeat(by_year, n)),
+        }
+        schema = pa.schema([
+            ("region", shared["region"].type), ("country", shared["country"].type),
+            ("year", pa.int32()), ("T", pa.float64()), ("y", pa.float32()),
+            ("gdppc", pa.float32()), ("pop", pa.float32()), ("leaf_id", pa.int32()),
+        ])
+        outcome = self.outcome
+
+        def batches():
+            for leaf in leaves.itertuples():
+                leaf_regions, values = module.leaf_values(leaf.leaf, layer, years, [outcome])
+                if not np.array_equal(leaf_regions, labels):
+                    raise ValueError(f"{leaf.leaf} does not list the regions of {folder}")
+                gdppc, pop = income[leaf.ssp, leaf.iam]
+                yield pa.record_batch([
+                    shared["region"], shared["country"], shared["year"], shared["T"],
+                    pa.array(values[outcome].ravel()), gdppc, pop,
+                    pa.array(np.full(n_rows, leaf.leaf_id, dtype="int32")),
+                ], schema=schema)
+
+        con.register("leaf_rows", pa.RecordBatchReader.from_batches(schema, batches()))
+        con.register("draws_leaves", pa.Table.from_pandas(
+            leaves[["leaf_id"] + LEAF_KEYS + ["leaf_weight"]], preserve_index=False))
+
+        if entry["per_person"]:
+            # A total of the region, put per person with the rule of the inputs on means
+            y = ("CASE WHEN r.pop > 0 AND ISFINITE(r.pop) AND ISFINITE(r.y) "
+                 "THEN CAST(r.y AS DOUBLE) / CAST(r.pop AS DOUBLE) END")
+        else:
+            y = "CAST(r.y AS DOUBLE)"
+        scenario = " || '_' || ".join(f"CAST(l.{c} AS VARCHAR)" for c in self.scenario_columns)
+        if self.cluster is None:
+            cluster = "CAST(NULL AS VARCHAR)"
+        else:
+            source = "r" if self.cluster == "country" else "l"
+            cluster = f"CAST({source}.{self.cluster} AS VARCHAR)"
+        con.execute(f"""
+            CREATE OR REPLACE VIEW standardized AS
+            SELECT
+                region, year, y, T, log_income, w,
+                CAST(NULL AS DOUBLE) AS sdev,
+                scenario,
+                CASE WHEN y >= 0 THEN 1 ELSE -1 END AS y_sign,
+                cluster,
+                CAST(NULL AS DOUBLE) AS T_comparison
+            FROM (
+                SELECT
+                    CAST(r.region AS VARCHAR) AS region,
+                    r.year AS year,
+                    {y} AS y,
+                    r.T AS T,
+                    CASE WHEN r.gdppc > 0 THEN LN(CAST(r.gdppc AS DOUBLE)) END AS log_income,
+                    CAST(r.pop AS DOUBLE) * l.leaf_weight AS w,
+                    CAST({scenario or "NULL"} AS VARCHAR) AS scenario,
+                    {cluster} AS cluster
+                FROM leaf_rows r
+                JOIN draws_leaves l ON r.leaf_id = l.leaf_id
+            )
+            WHERE ISFINITE(y) AND ISFINITE(T) AND ISFINITE(log_income) AND ISFINITE(w) AND w > 0
+        """)
+
+
+def draws_tasks(config) -> List[DrawsTask]:
+    """
+    Return the tasks of the rounds for a config that reads a draws folder: one per group.
+
+    Parameters
+    ----------
+    config : RunConfig
+        Config with data.format draws and data.source a draws folder.
+    """
+    folder = Path(config.data.source)
+    if not (folder / "draws.json").exists():
+        raise ValueError(f"{folder} is not a draws folder: it has no draws.json")
+    entry = json.loads((folder / "draws.json").read_text())
+    columns = config.data.columns
+    temperatures = pq.read_schema(folder / "temperature.parquet").names
+    fixed = {"income": "gdppc", "weight": "pop", "region": "region", "year": "year"}
+    problems = [
+        f"columns.{key} must be {value}" for key, value in fixed.items()
+        if getattr(columns, key) != value
+    ]
+    if columns.y not in entry["outcomes"]:
+        problems.append(f"columns.y must be one of {sorted(entry['outcomes'])}")
+    if columns.temperature not in temperatures or not columns.temperature.startswith("temp"):
+        problems.append("columns.temperature must be a temperature column of the folder")
+    if not set(columns.scenario_columns) <= set(LEAF_KEYS):
+        problems.append(f"columns.scenario_columns must be among {LEAF_KEYS}")
+    if columns.cluster is not None and columns.cluster not in ["country"] + LEAF_KEYS:
+        problems.append(f"columns.cluster must be country or among {LEAF_KEYS}")
+    if columns.sdev is not None or config.data.income_is_log:
+        problems.append("a draws folder takes no columns.sdev and no income_is_log")
+    if problems:
+        raise ValueError(
+            f"The config does not fit the draws folder {folder}: " + "; ".join(problems)
+        )
+
+    leaves = pd.read_parquet(folder / "leaves.parquet")
+    groups = sorted(leaves.loc[leaves["usable"], "group"].unique())
+    return [
+        DrawsTask(
+            name=group,
+            folder=str(folder),
+            outcome=columns.y,
+            temperature=columns.temperature,
+            scenario_columns=tuple(columns.scenario_columns),
+            cluster=columns.cluster,
+        )
+        for group in groups
+    ]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

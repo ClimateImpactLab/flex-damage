@@ -24,6 +24,13 @@ YEARS = (2010, 2099)
 
 LAYERS = ("physical", "valued")
 
+# The scenarios of the fits: leaves of other scenarios are not used
+SCENARIOS = {
+    "rcp": ("rcp45", "rcp85"),
+    "ssp": ("SSP2", "SSP3", "SSP4"),
+    "iam": ("high", "low"),
+}
+
 # The files of a leaf by layer: with climate change, and with the historical climate
 FILES = {
     "physical": ("uninteracted_main_model.nc4", "uninteracted_main_model-histclim.nc4"),

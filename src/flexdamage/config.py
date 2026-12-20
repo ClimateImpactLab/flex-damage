@@ -112,10 +112,14 @@ class ColumnMapping(BaseModel):
 class DataSettings(BaseModel):
     """Data source configuration."""
 
-    source: str = Field(..., description="Path to source data (zarr, parquet, csv, nc4)")
+    source: str = Field(
+        ..., description="Path to source data (zarr, parquet, csv, nc4), or a draws folder"
+    )
     format: Optional[str] = Field(
         None,
-        description="Data format (auto-detected from extension if not specified)",
+        description="Data format (auto-detected from extension if not specified). "
+                    "draws reads the leaves of a projection through a draws folder, "
+                    "with the sums backend",
     )
 
     columns: ColumnMapping = Field(..., description="Column name mappings")
@@ -503,6 +507,8 @@ class RunConfig(BaseModel):
             and self.data.columns.comparison_temperature is not None
         ):
             raise ValueError("backend 'sums' takes no comparison_temperature")
+        if self.data.format == "draws" and self.estimation.gamma.backend != "sums":
+            raise ValueError("data.format 'draws' requires estimation.gamma.backend 'sums'")
         return self
 
     @property
