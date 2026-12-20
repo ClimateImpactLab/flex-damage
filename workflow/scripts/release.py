@@ -1,0 +1,226 @@
+"""
+What a release is: its datasets, read from the configs, and the request of
+every job.
+
+The rules of the workflow and its scripts both use this module. Nothing in
+it needs Snakemake.
+"""
+
+import math
+from pathlib import Path
+
+import yaml
+
+# The four files of a fitted dataset
+KINDS = ("regional_parameters.csv", "global_results.json", "metadata.json", "README.md")
+
+# The ending of sector.subsector, with the resolution and the sample it names.
+# A subsector without ending is fitted by impact region on means.
+ENDINGS = (
+    ("_country_means", "country", "means"),
+    ("_country_draws", "country", "draws"),
+    ("_draws", "ir", "draws"),
+)
+
+KEY = "{sector}/{layer}/{resolution}_{sample}/{subsector}"
+
+
+def split_subsector(subsector, resolution=None):
+    """Return the subsector without its ending, the resolution and the sample."""
+    found = (subsector, "ir", "means")
+    for ending, ending_resolution, sample in ENDINGS:
+        if subsector.endswith(ending):
+            found = (subsector[: -len(ending)], ending_resolution, sample)
+            break
+    if resolution and resolution != found[1]:
+        raise ValueError(
+            f"subsector {subsector} is by {found[1]} and sector.resolution says {resolution}"
+        )
+    return found
+
+
+def as_list(value):
+    """Return a config value as a list: a list, a text with commas, or nothing."""
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return list(value)
+
+
+def as_flag(value):
+    """Return a config value as true or false: a boolean, or its text from the command line."""
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "yes", "1")
+    return bool(value)
+
+
+def read_datasets(configs_dir):
+    """
+    Return the datasets of the configs under a folder, sorted by key.
+
+    A dataset is a config that sets sector.layer. Each is a dict with its
+    published name, its six wildcards less the run, the path of its config
+    and its input, as the config names it under the inputs folder.
+    """
+    configs_dir = Path(configs_dir)
+    datasets, seen = [], {}
+    for path in sorted(configs_dir.rglob("*.yaml")):
+        if any(part.startswith(".") for part in path.relative_to(configs_dir).parts):
+            continue
+        config = yaml.safe_load(path.read_text()) or {}
+        sector = config.get("sector") or {}
+        if not sector.get("layer"):
+            continue
+        subsector, resolution, sample = split_subsector(
+            sector["subsector"], sector.get("resolution")
+        )
+        name = "__".join([sector["name"], sector["subsector"], sector["layer"]])
+        if name in seen:
+            raise ValueError(f"{path} and {seen[name]} write the same files ({name})")
+        seen[name] = path
+        source = str(config["data"]["source"])
+        if Path(source).is_absolute():
+            raise ValueError(f"{path} names a fixed path as its input: {source}")
+        dataset = {
+            "name": name,
+            "sector": sector["name"],
+            "subsector": subsector,
+            "layer": sector["layer"],
+            "resolution": resolution,
+            "sample": sample,
+            "config": str(path),
+            "source": source,
+        }
+        dataset["key"] = KEY.format(**dataset)
+        datasets.append(dataset)
+    return sorted(datasets, key=lambda d: d["key"])
+
+
+def select(datasets, sectors=None, subsectors=None, samples=None, resolutions=None):
+    """Return the datasets with the values asked of each field, every value when none is asked."""
+    asked = {
+        "sector": as_list(sectors),
+        "subsector": as_list(subsectors),
+        "sample": as_list(samples),
+        "resolution": as_list(resolutions),
+    }
+    return [
+        d for d in datasets
+        if all(not values or d[field] in values for field, values in asked.items())
+    ]
+
+
+def twin(dataset, datasets):
+    """Return the same dataset on means: the one a fit on draws takes its gamma from."""
+    for other in datasets:
+        if other["sample"] == "means" and all(
+            other[k] == dataset[k] for k in ("sector", "subsector", "layer", "resolution")
+        ):
+            return other
+    raise ValueError(f"{dataset['name']} has no dataset on means")
+
+
+def check_twins(datasets):
+    """Raise ValueError unless every dataset on draws has its dataset on means."""
+    for dataset in datasets:
+        if dataset["sample"] == "draws":
+            twin(dataset, datasets)
+
+
+# -----------------------------------------------------------------------------
+# The request of a job
+# -----------------------------------------------------------------------------
+
+
+def _matches(dataset, where):
+    """True when a dataset has the values an entry asks, each one value or a list."""
+    if not where:
+        return True
+    if dataset is None:
+        return False
+    return all(dataset.get(key) in as_list(value) for key, value in where.items())
+
+
+def base_request(resources, rule, dataset=None):
+    """
+    Return the CPUs, the memory in GB and the hours a rule asks for a dataset.
+
+    The entries of a rule are read in order and a later entry that matches
+    replaces the fields it sets, so the general request comes first.
+    """
+    entries = resources["rules"][rule]
+    if isinstance(entries, dict):
+        entries = [entries]
+    found = {}
+    for entry in entries:
+        if _matches(dataset, entry.get("where")):
+            found.update({key: value for key, value in entry.items() if key != "where"})
+    missing = [key for key in ("cpus", "mem_gb", "hours") if key not in found]
+    if missing:
+        raise ValueError(f"the request of {rule} lacks {', '.join(missing)}")
+    return found
+
+
+def largest_memory(resources):
+    """Return the memory in GB of the largest node a job can ask."""
+    return max(partition["mem_gb"] for partition in resources["partitions"].values())
+
+
+def partition_of(resources, cpus, mem_gb):
+    """Return the first partition, in the order of the file, that holds the CPUs and the memory."""
+    for name, limits in resources["partitions"].items():
+        if cpus <= limits["cpus"] and mem_gb <= limits["mem_gb"]:
+            return name
+    raise ValueError(f"no partition holds a job of {cpus} CPUs and {mem_gb:g} GB")
+
+
+def request(resources, rule, dataset=None, attempt=1):
+    """
+    Return what a job asks on a given attempt: cpus, mem_gb, mem_mb, runtime
+    in minutes, partition, and whether its memory is at the largest node.
+
+    The memory grows by the retry factor with each attempt, up to the largest
+    node, and the partition is the one of that memory.
+    """
+    base = base_request(resources, rule, dataset)
+    factor = resources.get("retry", {}).get("memory_factor", 1.0)
+    limit = largest_memory(resources)
+    mem_gb = min(base["mem_gb"] * factor ** (attempt - 1), limit)
+    try:
+        partition = partition_of(resources, base["cpus"], mem_gb)
+    except ValueError as error:
+        what = rule if dataset is None else f"{rule} of {dataset['name']}"
+        raise ValueError(f"{what}: {error}") from None
+    return {
+        "cpus": int(base["cpus"]),
+        "mem_gb": mem_gb,
+        "mem_mb": int(round(mem_gb * 1000)),
+        "runtime": int(math.ceil(base["hours"] * 60)),
+        "partition": partition,
+        "at_limit": mem_gb >= limit,
+    }
+
+
+def attempts(resources):
+    """Return how many times a job is tried."""
+    return int(resources.get("retry", {}).get("attempts", 1))
+
+
+def job_row(resources, rule, dataset=None, run=None):
+    """Return the line of the table of the jobs for one job: its request and that of each retry."""
+    tries = [request(resources, rule, dataset, n) for n in range(1, attempts(resources) + 1)]
+    first = tries[0]
+    retries = ", ".join(f"{t['mem_gb']:g} GB on {t['partition']}" for t in tries[1:])
+    if first["at_limit"]:
+        retries = "no room to grow"
+    return {
+        "rule": rule,
+        "dataset": dataset["name"] if dataset else "",
+        "run": run or "",
+        "cpus": first["cpus"],
+        "mem_gb": f"{first['mem_gb']:g}",
+        "hours": f"{first['runtime'] / 60:g}",
+        "partition": first["partition"],
+        "retries": retries,
+    }

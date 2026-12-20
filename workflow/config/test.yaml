@@ -1,0 +1,21 @@
+# The small release of the tests: energy total, both layers, by impact region
+# and by country, on means and on every draw, on made-up tables. It runs on a
+# laptop in a few minutes:
+#
+#   snakemake --cores 4 --configfile workflow/config/test.yaml
+#
+# The two places are relative to the folder the command is given from.
+
+version: 2.0.0
+place: test-release/place
+work: test-release/work
+
+sectors: [energy]
+subsectors: [total]
+
+inputs:
+  reference:
+  made_up: true
+
+compare:
+  reference:
