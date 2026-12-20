@@ -118,6 +118,23 @@ COUNTRY_FOLDERS = {
 RUNS = {"unconstrained": "none", "constrained": "bounds"}
 
 
+# Which code and which environment wrote the files of a release, by its version
+RELEASE_NOTES = {
+    "2.0.0": (
+        "The files of this release were written by the code at commit 1c9eea4 of "
+        "the repository, and the datasets by country on every draw by the code at "
+        "366f12a, with Python 3.11.12, pyfixest 0.50.1, duckdb 1.5.2, numpy 2.4.4 "
+        "and pandas 3.0.2. Version 2.0.0 of the package gives the same numbers. "
+        "rho is 0 in the regions whose outcome has no variation."
+    ),
+}
+
+
+def release_note(version: str) -> str:
+    """Return the note on the code and the environment that wrote a release, or an empty string."""
+    return RELEASE_NOTES.get(version, "")
+
+
 def archive_name(version: str, run: Optional[str] = None) -> str:
     """Return the name of an archive, without .zip. The constrained run has its name in it."""
     suffix = "-constrained" if run == "constrained" else ""
@@ -512,6 +529,10 @@ def generate_readme(version: str, datasets: List[dict], run: Optional[str] = Non
     run_paragraph = run_text(version, run)
     if run_paragraph:
         run_paragraph = "\n\n" + run_paragraph
+    # Which code and environment wrote the files, for the releases that say it
+    note = release_note(version)
+    if note:
+        run_paragraph += "\n\n" + "\n".join(textwrap.wrap(note, 76))
 
     return f"""# Flexible Damage Function Parameters for Climate Impact Assessment
 
@@ -1128,7 +1149,7 @@ def build_zenodo_metadata(
             "econometrics",
         ],
         "related_identifiers": [],
-        "notes": "",
+        "notes": release_note(version),
     }
 
 

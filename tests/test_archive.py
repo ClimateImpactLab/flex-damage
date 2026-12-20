@@ -530,6 +530,25 @@ class TestArchive:
         description = uploader.build_zenodo_metadata("0.0.0", main_readme, main, two_runs=True)
         assert "two archives" in description["description"]
 
+    def test_release_2_0_0_says_which_code_wrote_its_files(self, uploader):
+        """Test that the texts of release 2.0.0 name the code and the environment of its files."""
+        readme = " ".join(uploader.generate_readme("2.0.0", []).split())
+        metadata = uploader.build_zenodo_metadata("2.0.0", readme, [])
+        environment = "Python 3.11.12, pyfixest 0.50.1, duckdb 1.5.2, numpy 2.4.4 and pandas 3.0.2"
+
+        for text in (readme, metadata["notes"]):
+            assert "written by the code at commit 1c9eea4" in text
+            assert "on every draw by the code at 366f12a" in text
+            assert environment in text
+            assert "rho is 0 in the regions whose outcome has no variation" in text
+
+    def test_other_versions_have_no_note_on_their_files(self, uploader):
+        """Test that a version without a note says nothing of the code that wrote its files."""
+        readme = uploader.generate_readme("0.0.0", [])
+
+        assert "written by the code" not in readme
+        assert uploader.build_zenodo_metadata("0.0.0", readme, [])["notes"] == ""
+
     def test_archive_without_a_run_does_not_name_one(self, uploader, temp_dir):
         """Test that the texts and the manifest of a single archive say nothing of runs."""
         results_dir = write_run(temp_dir / "results", "none")
