@@ -37,10 +37,13 @@ inputs:
 
 # The parameters of the earlier release the new ones are set beside. The
 # largest difference of every quantity is always written. The tolerances say
-# which datasets are listed as different, and with strict the step fails then
+# which datasets are listed as different, and with strict the step fails then.
+# They are about ten times what two fits of the same tables with the same code
+# differ by: energy total of 2.0.0 fitted again gave 8e-10 on gamma, 6e-7 on
+# its standard error and 1.4e-6 on a column
 compare:
   reference: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters
-  gamma: 1.0e-5
-  gamma_se: 1.0e-3
-  parameters: 1.0e-3
+  gamma: 1.0e-8
+  gamma_se: 1.0e-5
+  parameters: 1.0e-5
   strict: false
