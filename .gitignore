@@ -46,3 +46,7 @@ slurm/logs/
 reports/.ipynb_checkpoints/
 docs/paper.html
 .vscode/
+
+# Added by the docs build from the figures archive of the release
+docs/diagnostics/
+docs/figures/

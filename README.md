@@ -44,11 +44,10 @@ pip install -e .
 python scripts/run.py configs/agriculture/corn.yaml
 ```
 
-To regenerate the documentation site after editing docs:
-
-```bash
-bash scripts/deploy_docs.sh
-```
+The documentation site is built and deployed to GitHub Pages by
+`.github/workflows/pages.yml`, on every push to `main` that changes the docs.
+The figures of its diagnostics pages are made on Midway with
+`bash diagnostics/midway.sh WORK` and attached to the GitHub release.
 
 ## License
 
