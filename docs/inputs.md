@@ -15,6 +15,21 @@ from. The tables are built from the projection outputs outside this repository
 and are not distributed with the package, so running these configs needs
 access to that folder.
 
+## How the tables are built
+
+The scripts that built these tables are not part of the package. A copy of
+each is kept beside the tables, in
+
+```
+/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/builders/
+```
+
+with `BUILD.md`, which gives for every table the steps that produced it, their
+commands, the projection outputs they read and where its entry is in
+`MANIFEST.json`. The scripts `scripts/build_*_input.py` of this repository
+built the inputs of release 1.3.1. They do not build the tables of release
+2.0.0.
+
 ## What a table holds
 
 Each table has one row per scenario (RCP, SSP and economic model), year and
