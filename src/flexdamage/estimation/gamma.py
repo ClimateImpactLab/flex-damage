@@ -31,6 +31,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from ..config import RunConfig
+from ..utils import available_cpus
 from .cells import fit_cells
 
 logger = logging.getLogger(__name__)
@@ -520,7 +521,7 @@ def _estimate_gamma_fixest_r(
     from pathlib import Path
 
     rscript = "Rscript"
-    n_threads = int(os.environ.get("OMP_NUM_THREADS", os.cpu_count() or 4))
+    n_threads = int(os.environ.get("OMP_NUM_THREADS", available_cpus()))
     use_parquet = _r_has_duckdb(rscript)
     file_kind = "parquet" if use_parquet else "csv"
     logger.info(f"R fixest backend: handoff via {file_kind}, threads={n_threads}")

@@ -16,7 +16,6 @@ Key design:
 """
 
 import logging
-import os
 import shutil
 import tempfile
 import time
@@ -35,7 +34,7 @@ from .estimation.gamma import estimate_gamma, quantile_probabilities
 from .estimation.regional import fit_regional_polynomials
 from .estimation.rounds import Rounds, TableTask
 from .export.parameters import export_parameters
-from .utils import DUCKDB_SHARE, limit_duckdb_memory, memory_limit_gb
+from .utils import DUCKDB_SHARE, available_cpus, limit_duckdb_memory, memory_limit_gb
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +75,7 @@ def _compute_optimal_workers(
     Returns:
         (n_workers, threads_per_worker, memory_per_worker)
     """
-    total_cores = os.cpu_count() or 1
+    total_cores = available_cpus()
     available_memory = min(_get_available_memory_gb(), memory_limit_gb(config_memory_limit_gb))
 
     if config_workers == 0:
@@ -229,7 +228,7 @@ class FlexDamagePipeline:
 
             # Step 2: Load into DuckDB for gamma estimation
             con = duckdb.connect()
-            n_threads = os.cpu_count() or 1
+            n_threads = available_cpus()
             con.execute(f"SET threads = {n_threads}")
             limit_duckdb_memory(con, self.config.execution.memory_limit_gb)
 
@@ -341,7 +340,7 @@ class FlexDamagePipeline:
         results = []
 
         con = duckdb.connect()
-        n_threads = os.cpu_count() or 1
+        n_threads = available_cpus()
         con.execute(f"SET threads = {n_threads}")
         limit_duckdb_memory(con, self.config.execution.memory_limit_gb)
 

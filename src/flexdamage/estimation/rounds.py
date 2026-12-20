@@ -57,7 +57,7 @@ import pyarrow.parquet as pq
 
 from .. import __version__
 from ..config import RunConfig
-from ..utils import DUCKDB_SHARE, memory_limit_gb
+from ..utils import DUCKDB_SHARE, available_cpus, memory_limit_gb
 from .cells import fit_cells, hc1_standard_error
 from .errors import error_terms_from_sums, global_residuals_from_means
 from .gamma import _compute_quantiles, apply_gamma_settings
@@ -472,7 +472,7 @@ class Rounds:
         self._check_partials(round_name, settings)
         con = duckdb.connect()
         try:
-            con.execute(f"SET threads = {os.cpu_count() or 1}")
+            con.execute(f"SET threads = {available_cpus()}")
             con.execute(f"SET memory_limit = '{self._resources(1)[1]:.1f}GB'")
             result = getattr(self, f"_reduce_{round_name}")(con, settings)
         finally:
@@ -514,7 +514,7 @@ class Rounds:
 
     def _resources(self, n_workers: int):
         """Return the threads and the GB of DuckDB for each of the workers."""
-        threads = max(1, (os.cpu_count() or 1) // n_workers)
+        threads = max(1, available_cpus() // n_workers)
         share = DUCKDB_SHARE * memory_limit_gb(self.config.execution.memory_limit_gb)
         return threads, share / n_workers
 

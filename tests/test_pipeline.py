@@ -14,7 +14,7 @@ import yaml
 from flexdamage import FlexDamagePipeline, RunConfig, load_config
 from flexdamage import pipeline as pipeline_module
 from flexdamage.export.parameters import PARAMETER_COLUMNS, export_parameters
-from flexdamage.utils import limit_duckdb_memory, memory_limit_gb
+from flexdamage.utils import available_cpus, limit_duckdb_memory, memory_limit_gb
 
 from conftest import TRUE_GAMMA
 
@@ -534,6 +534,50 @@ class TestPipeline:
             monkeypatch.setenv(name, value)
 
         assert memory_limit_gb(60.0) == expected
+
+    @pytest.mark.parametrize(
+        "machine, allowed, task, expected",
+        [
+            (64, None, None, 64),
+            (64, 16, None, 16),
+            (64, 64, "8", 8),
+            (64, 16, "32", 16),
+            (4, 16, "8", 4),
+            (64, None, "unknown", 64),
+            (None, None, None, 1),
+        ],
+    )
+    def test_cpus_are_those_given_to_the_process(
+        self, monkeypatch, machine, allowed, task, expected
+    ):
+        """Test that the CPUs are the fewest of the machine, the process and the Slurm task."""
+        monkeypatch.setattr("os.cpu_count", lambda: machine)
+        if allowed is None:
+            monkeypatch.delattr("os.sched_getaffinity", raising=False)
+        else:
+            monkeypatch.setattr(
+                "os.sched_getaffinity", lambda pid: set(range(allowed)), raising=False
+            )
+        monkeypatch.delenv("SLURM_CPUS_PER_TASK", raising=False)
+        if task is not None:
+            monkeypatch.setenv("SLURM_CPUS_PER_TASK", task)
+
+        assert available_cpus() == expected
+
+    def test_pipeline_gives_duckdb_the_cpus_of_the_job(self, test_config_path, monkeypatch):
+        """Test that the connection of the gamma step has the threads of the job."""
+        monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
+        seen = []
+        estimate_gamma = pipeline_module.estimate_gamma
+
+        def record(con, config):
+            seen.append(con.execute("SELECT current_setting('threads')").fetchone()[0])
+            return estimate_gamma(con, config)
+
+        monkeypatch.setattr(pipeline_module, "estimate_gamma", record)
+        FlexDamagePipeline(test_config_path).run()
+
+        assert seen == [1]
 
     def test_duckdb_gets_its_share_of_the_memory_limit(self, monkeypatch):
         """Test that a connection is given three quarters of the capped limit."""
