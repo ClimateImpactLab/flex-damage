@@ -232,6 +232,9 @@ class TestRounds:
         assert [frame["gamma"].iloc[0] for frame in frames] == quantiles
         assert_frames(frames, expected, rel=1e-10)
         assert expected[0]["constrained"].any() == (preset != "none")
+        # No join of round d multiplies the rows: its partial has one row per region
+        partial = pd.read_parquet(next((temp_dir / "run" / "d").glob("*/partials/part0.parquet")))
+        assert partial["region"].is_unique and partial["n_all"].sum() == partial["n_18"].sum()
 
     def test_repeated_gamma_values_are_fitted_once(self, test_config, temp_dir):
         """Test that a gamma fixed by the config is one gamma in the rounds, on every row."""

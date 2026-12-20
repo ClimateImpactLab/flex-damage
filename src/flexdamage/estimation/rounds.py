@@ -88,13 +88,14 @@ CELL_SUMS = ["sum_w", "sum_wx", "sum_wy", "sum_wxx", "sum_wxy", "sum_wyy"]
 REGION_SUMS = ["sum_T", "sum_T2", "sum_T3", "sum_T4"]
 MEAN_SUMS = ["sum_w", "sum_wy", "sum_wT", "sum_wgdp"]
 ERROR_SUMS = ["sum_r", "sum_g", "sum_rr", "sum_gg", "sum_rg", "sum_TE", "sum_TT", "sum_EE"]
+ERROR_COLUMNS = ["n"] + ERROR_SUMS + ["min_r", "max_r"]
 
 # Column of each partial whose sum is the number of rows the task read
 ROWS_READ = {
     "a": f"SUM(n) FILTER (WHERE kind = {KIND_REGION})",
     "b": "SUM(n_all)",
     "c": "SUM(n)",
-    "d": "SUM(n_all) FILTER (WHERE q IS NULL OR q = 0)",
+    "d": "SUM(n_all)",
 }
 
 
@@ -236,50 +237,67 @@ def _sql_c(settings: Dict) -> str:
 
 
 def _sql_d(settings: Dict) -> str:
-    """Round d: the sums of the error terms by region and gamma."""
+    """
+    Round d: the sums of the error terms by region, for every gamma in one row.
+
+    The parameters of a region and the global residuals of a year and scenario are
+    joined once each, with a column per gamma, so that no join multiplies the rows.
+    """
+    gammas = range(len(settings["gammas"]))
+    parameters = ", ".join(
+        f"MAX(CASE WHEN q = {q} THEN {name} END) AS {name}_{q}"
+        for q in gammas for name in ("intercept", "alpha", "beta")
+    )
+    resids = ", ".join(f"MAX(CASE WHEN q = {q} THEN global_resid END) AS g_{q}" for q in gammas)
+    residuals, errors, valid, sums = [], [], [], []
+    for q, value in enumerate(settings["gammas"]):
+        residuals.append(f"""
+                    (r.y * EXP(-({value}) * r.log_income))
+                        - (p.intercept_{q} + p.alpha_{q} * r.T + p.beta_{q} * r.T * r.T)
+                        AS resid_{q},
+                    COALESCE(r.sdev, 0) * EXP(-({value}) * r.log_income) AS spread_{q},
+                    g.g_{q}""")
+        errors.append(f"SQRT(POWER(resid_{q}, 2) + POWER(spread_{q}, 2)) AS error_{q}")
+        valid.append(
+            f"(error_{q} IS NOT NULL AND ISFINITE(error_{q}) AND g_{q} IS NOT NULL) AS valid_{q}"
+        )
+        sums.append(f"""
+            COUNT(CASE WHEN valid_{q} THEN 1 END) AS n_{q},
+            FSUM(CASE WHEN valid_{q} THEN resid_{q} END) AS sum_r_{q},
+            FSUM(CASE WHEN valid_{q} THEN g_{q} END) AS sum_g_{q},
+            FSUM(CASE WHEN valid_{q} THEN resid_{q} * resid_{q} END) AS sum_rr_{q},
+            FSUM(CASE WHEN valid_{q} THEN g_{q} * g_{q} END) AS sum_gg_{q},
+            FSUM(CASE WHEN valid_{q} THEN resid_{q} * g_{q} END) AS sum_rg_{q},
+            MIN(CASE WHEN valid_{q} THEN resid_{q} END) AS min_r_{q},
+            MAX(CASE WHEN valid_{q} THEN resid_{q} END) AS max_r_{q},
+            FSUM(CASE WHEN valid_{q} THEN T * error_{q} END) AS sum_TE_{q},
+            FSUM(CASE WHEN valid_{q} THEN T * T END) AS sum_TT_{q},
+            FSUM(CASE WHEN valid_{q} THEN error_{q} * error_{q} END) AS sum_EE_{q}""")
     return f"""
         SELECT
             region,
-            q,
-            COUNT(*) AS n_all,
-            COUNT(CASE WHEN valid THEN 1 END) AS n,
-            FSUM(CASE WHEN valid THEN resid END) AS sum_r,
-            FSUM(CASE WHEN valid THEN global_resid END) AS sum_g,
-            FSUM(CASE WHEN valid THEN resid * resid END) AS sum_rr,
-            FSUM(CASE WHEN valid THEN global_resid * global_resid END) AS sum_gg,
-            FSUM(CASE WHEN valid THEN resid * global_resid END) AS sum_rg,
-            MIN(CASE WHEN valid THEN resid END) AS min_r,
-            MAX(CASE WHEN valid THEN resid END) AS max_r,
-            FSUM(CASE WHEN valid THEN T * total_error END) AS sum_TE,
-            FSUM(CASE WHEN valid THEN T * T END) AS sum_TT,
-            FSUM(CASE WHEN valid THEN total_error * total_error END) AS sum_EE
+            COUNT(*) AS n_all,{",".join(sums)}
         FROM (
-            SELECT
-                *,
-                (total_error IS NOT NULL AND ISFINITE(total_error)
-                 AND global_resid IS NOT NULL) AS valid
+            SELECT *, {", ".join(valid)}
             FROM (
-                SELECT *, SQRT(POWER(resid, 2) + POWER(spread, 2)) AS total_error
+                SELECT *, {", ".join(errors)}
                 FROM (
                     SELECT
                         r.region,
-                        p.q,
-                        r.T,
-                        g.global_resid,
-                        (r.y * EXP(-(p.gamma) * r.log_income))
-                            - (p.intercept + p.alpha * r.T + p.beta * r.T * r.T) AS resid,
-                        COALESCE(r.sdev, 0) * EXP(-(p.gamma) * r.log_income) AS spread
+                        r.T,{",".join(residuals)}
                     FROM standardized r
-                    LEFT JOIN read_parquet('{settings['parameters']}') p
-                        ON r.region = p.region
-                    LEFT JOIN read_parquet('{settings['global_resids']}') g
-                        ON r.year = g.year
-                        AND r.scenario IS NOT DISTINCT FROM g.scenario
-                        AND g.q = p.q
+                    LEFT JOIN (
+                        SELECT region, {parameters}
+                        FROM read_parquet('{settings['parameters']}') GROUP BY region
+                    ) p ON r.region = p.region
+                    LEFT JOIN (
+                        SELECT year, scenario, {resids}
+                        FROM read_parquet('{settings['global_resids']}') GROUP BY year, scenario
+                    ) g ON r.year = g.year AND r.scenario IS NOT DISTINCT FROM g.scenario
                 )
             )
         )
-        GROUP BY region, q
+        GROUP BY region
     """
 
 
@@ -586,7 +604,7 @@ class Rounds:
                         "effects": str(self.run_dir / "b" / "effects.parquet"), **common}
         elif round_name == "d":
             c = self._need("c")
-            settings = {"round": "d", "after": c["key"],
+            settings = {"round": "d", "after": c["key"], "gammas": c["gammas"],
                         "parameters": str(self._folder("c") / "parameters.parquet"),
                         "global_resids": str(self._folder("c") / "global_resids.parquet")}
         else:
@@ -903,12 +921,13 @@ class Rounds:
     def _reduce_d(self, con: duckdb.DuckDBPyConnection, settings: Dict) -> Dict:
         """The error terms of each region at each gamma."""
         c = self._need("c")
+        how = {"n": "CAST(SUM({}) AS BIGINT)", "min_r": "MIN({})", "max_r": "MAX({})"}
+        columns = ", ".join(
+            how.get(name, "FSUM({})").format(f"{name}_{q}") + f" AS {name}_{q}"
+            for q in range(len(c["gammas"])) for name in ERROR_COLUMNS
+        )
         sums = con.execute(f"""
-            SELECT region, q, CAST(SUM(n) AS BIGINT) AS n,
-                   {", ".join(f"FSUM({name}) AS {name}" for name in ERROR_SUMS)},
-                   MIN(min_r) AS min_r, MAX(max_r) AS max_r
-            FROM {self._source("d")} WHERE q IS NOT NULL
-            GROUP BY region, q ORDER BY region, q
+            SELECT region, {columns} FROM {self._source("d")} GROUP BY region ORDER BY region
         """).df()
         regional = pd.read_parquet(self._folder("c") / "regional.parquet")
         errors = []
@@ -916,7 +935,9 @@ class Rounds:
             fitted = regional[regional["q"] == q]
             if fitted.empty:
                 continue
-            table = sums[sums["q"] == q].drop(columns="q")
+            table = sums[["region"] + [f"{name}_{q}" for name in ERROR_COLUMNS]].set_axis(
+                ["region"] + ERROR_COLUMNS, axis=1
+            )
             errors.append(error_terms_from_sums(table, fitted, value).assign(q=q))
         table = pd.concat(errors, ignore_index=True) if errors else pd.DataFrame(
             columns=["region", "rho", "zeta", "eta", "rsqr2", "no_variation", "q"])
