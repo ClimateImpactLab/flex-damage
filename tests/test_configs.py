@@ -8,6 +8,9 @@ import pytest
 import yaml
 
 from flexdamage import load_config
+from flexdamage.build.draws import build_ir_draws, draws_tasks
+
+from conftest import STORE_YEARS
 
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
 # The folders a release config names: the workflow sets them under the place of the release
@@ -26,8 +29,18 @@ def config_id(path):
 
 
 def on_draws(config):
-    """True for a dataset by country fitted on every draw."""
-    return config.sector.subsector.endswith("_country_draws")
+    """True for a dataset fitted on every draw, by country or by impact region."""
+    return config.sector.subsector.endswith("_draws")
+
+
+def input_folder(config):
+    """The folder of the input of a dataset, under its sector and its layer."""
+    subsector = config.sector.subsector
+    if subsector.endswith("_country_draws"):
+        return "country_draws"
+    if subsector.endswith("_draws"):
+        return "ir_draws"
+    return config.sector.resolution or "ir"
 
 
 def country_pairs():
@@ -36,6 +49,16 @@ def country_pairs():
     return [
         (path, by_name.get(name.replace("_country_draws", "_country_means")))
         for name, path in sorted(by_name.items()) if "_country_draws" in name
+    ]
+
+
+def region_pairs():
+    """The configs by impact region fitted on every draw, each with the config of the same dataset on means."""
+    by_name = {load_config(path).output_filename_base: path for path in RELEASE_CONFIGS}
+    return [
+        (path, by_name.get(name.replace("_draws__", "__")))
+        for name, path in sorted(by_name.items())
+        if "_draws__" in name and "_country_draws" not in name
     ]
 
 
@@ -59,9 +82,8 @@ class TestConfigs:
         """Test that the config names its input under the inputs folder, by layer and resolution."""
         config = load_config(path)
         sector = config.sector
-        resolution = "country_draws" if on_draws(config) else sector.resolution or "ir"
 
-        folder = f"{sector.name}/{sector.layer}/{resolution}/"
+        folder = f"{sector.name}/{sector.layer}/{input_folder(config)}/"
         assert config.data.source.startswith(folder)
         assert {key: getattr(config.output, key) for key in OUTPUT_FOLDERS} == OUTPUT_FOLDERS
 
@@ -144,6 +166,53 @@ class TestConfigs:
         assert draws.estimation.gamma.model_dump(exclude={"fixed"}) == means.estimation.gamma.model_dump(
             exclude={"fixed"}
         )
+
+    def test_region_datasets_on_draws_have_their_dataset_on_means(self):
+        """Test that every dataset by impact region on every draw has its config on means."""
+        pairs = region_pairs()
+
+        assert pairs and all(means is not None for _, means in pairs)
+
+    @pytest.mark.parametrize("draws_path, means_path", region_pairs(), ids=lambda p: config_id(p))
+    def test_region_draws_config_reads_the_leaves_with_the_settings_of_its_means_config(
+        self, draws_path, means_path
+    ):
+        """Test that a config by impact region on draws is its config on means, read from a draws folder."""
+        draws, means = load_config(draws_path), load_config(means_path)
+        columns, mean_columns = draws.data.columns, means.data.columns
+        gamma, mean_gamma = draws.estimation.gamma, means.estimation.gamma
+        apart = {"fixed", "backend"}
+
+        assert draws.data.format == "draws" and draws.data.collapse_mc is False
+        assert gamma.backend == "sums" and gamma.fixed is not None
+        assert mean_gamma.fixed is None or gamma.fixed == mean_gamma.fixed
+        assert columns.y == mean_columns.y
+        assert columns.temperature == mean_columns.temperature
+        assert columns.scenario_columns == mean_columns.scenario_columns
+        assert columns.cluster == mean_columns.cluster
+        assert draws.sector.model_dump(exclude={"subsector"}) == means.sector.model_dump(exclude={"subsector"})
+        assert draws.estimation.constraints == means.estimation.constraints
+        assert draws.estimation.regional == means.estimation.regional
+        assert gamma.model_dump(exclude=apart) == mean_gamma.model_dump(exclude=apart)
+
+    @pytest.mark.parametrize("layer", ["physical", "valued"])
+    def test_labor_configs_on_draws_fit_the_folder_of_the_builder(self, projection_store, temp_dir, layer):
+        """Test that the labor configs by impact region on draws name columns the draws folder has."""
+        store = projection_store
+        build_ir_draws(
+            "labor", layer, store["store"], store["climate"], store["econ"], store["weights"],
+            temp_dir / "draws", years=STORE_YEARS,
+        )
+        found = [yaml.safe_load(path.read_text()) for path, _ in region_pairs()]
+        found = [raw for raw in found if raw["sector"]["name"] == "labor" and raw["sector"]["layer"] == layer]
+
+        assert len(found) == 3
+        for raw in found:
+            raw["data"]["source"] = str(temp_dir / "draws")
+            path = temp_dir / "labor.yaml"
+            path.write_text(yaml.dump(raw))
+            tasks = draws_tasks(load_config(path))
+            assert len(tasks) == 6 and tasks[0].outcome == raw["data"]["columns"]["y"]
 
     def test_mortality_is_per_person(self):
         """Test that the physical mortality configs give their unit per person."""
