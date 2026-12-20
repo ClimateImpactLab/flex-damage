@@ -28,15 +28,19 @@ pathways.
 The full projection equation with uncertainty, used for Monte Carlo
 sampling, is:
 
-$$D_{it}^k = (\hat{\alpha}_{ik} T_t + \hat{\beta}_{ik} T_t^2) Y_{it}^{\hat{\gamma}_k} + \hat{\theta}_{ik} T_t Y_{it}^{\hat{\gamma}_k} + \hat{\phi}_{it}^k$$
+$$D_{it}^k = (\hat{\alpha}_{ik} T_t + \hat{\beta}_{ik} T_t^2 + \hat{\theta}_{ik} T_t + \hat{\phi}_{it}^k) \, Y_{it}^{\hat{\gamma}_k}$$
 
 where $k$ indexes the Monte Carlo draw, $\hat{\gamma}_k$ is one of
 19 quantile values, $\hat{\alpha}_{ik}$ and $\hat{\beta}_{ik}$ are
 drawn from the joint normal with the provided VCV (sigma11, sigma12,
-sigma22), $\hat{\theta}_{ik}$ is drawn from $N(0, \zeta_{ik})$ (the
-run-specific temperature-dependent error), and $\hat{\phi}_{it}^k$ is
-drawn from $N(0, \eta_{ik})$ (the annual noise). $\rho_i$ controls
-the correlation between regional and global $\theta$ draws.
+sigma22), $\hat{\theta}_{ik}$ is drawn from a normal with mean 0 and
+standard deviation $\zeta_{ik}$ (the temperature-dependent error of the
+draw), and $\hat{\phi}_{it}^k$ from a normal with mean 0 and standard
+deviation $\eta_{ik}$ (the noise). Like $\alpha$ and $\beta$, both error
+terms are in units of the outcome per $Y^{\gamma}$, so they are multiplied
+by $Y^{\gamma}$ too. $\rho_i$ controls the correlation between regional
+and global $\theta$ draws. Section 5 gives how $\zeta$ and $\eta$
+are estimated and sampled.
 
 ## Estimation steps
 
@@ -71,11 +75,11 @@ Observations where the outcome is negative are assigned to separate
 fixed-effect groups. Values below the 5th percentile of $|N|$ are
 dropped.
 
-By default the regression is run with the outcome in levels. With
-`estimation.gamma.dependent: log_abs` the dependent variable is the log
-of the absolute outcome, as in the equation above, so that $\gamma$ is
-an elasticity, and the rows with a zero outcome that the trim leaves are
-dropped.
+Release 2.0.0 runs the regression on the log of the absolute outcome
+(`estimation.gamma.dependent: log_abs`), as in the equation above, so
+that $\gamma$ is an elasticity, and the rows with a zero outcome that the
+trim leaves are dropped. The default of the code, `levels`, runs it on
+the outcome in levels.
 `estimation.gamma.fixed` sets the $\gamma$ of the regional step and
 reports the fitted value beside it. With a `cluster` column in the input
 the standard error is clustered by that column. With a
@@ -122,8 +126,9 @@ $\beta \geq 0$ for mortality (convexity).
 
 The intercept $\delta_i$ is dropped from the output: at the
 climatology of the reference period ($T = 0$), damage is zero.
-The reference period is 1986 to 2005 by default and is set in the config
-to match the input (`data.temperature_reference_period`).
+In release 2.0.0 the reference period is 2001 to 2010. It is set in the
+config to match the input (`data.temperature_reference_period`); its
+default, 1986 to 2005, is the period of release 1.3.1.
 
 **Code**: [`fit_regional_polynomials()`](https://climateimpactlab.github.io/flex-damage/api/#fit_regional_polynomials)
 
@@ -134,16 +139,36 @@ Three additional uncertainty components:
 **$\rho_i$**: Pearson correlation between regional and global polynomial
 residuals. Maintains spatial covariance in Monte Carlo draws.
 
-**$\zeta_{ik}$**: Temperature-dependent error scale, fit without
-intercept: $E_{it} = \zeta_{ik} T_t + \phi_{it}$. Zero at the
-baseline of the reference period by construction. $E_{it}$ is the absolute
-residual of the regional fit. Where the input has a member spread column
-(`data.columns.sdev`, the standard deviation of the outcome across the
-members behind a row), the spread divided by $Y^{\gamma}$ is added in
-quadrature: $E_{it} = \sqrt{r_{it}^2 + (s_{it} / Y_{it}^{\gamma})^2}$. A row
-without a spread counts with a spread of zero.
+**$\zeta_{ik}$**: Slope of the size of the residual on temperature,
+fit by least squares through the origin, $E_{it} = \zeta_{ik} T_t + \phi_{it}$,
+so that $\zeta_{ik} = \sum_t T_t E_{it} / \sum_t T_t^2$ over the rows of
+the region. $E_{it}$ is the absolute value of the residual $r_{it}$ of the
+regional fit, on the scale of $N / Y^{\gamma}$. Where the input has a member
+spread column (`data.columns.sdev`, the standard deviation of the outcome
+across the members behind a row), the spread divided by $Y^{\gamma}$ is
+added in quadrature: $E_{it} = \sqrt{r_{it}^2 + (s_{it} / Y_{it}^{\gamma})^2}$.
+A row without a spread counts with a spread of zero; no input of release
+2.0.0 has one, so there $E_{it} = |r_{it}|$. The line is zero at the
+baseline of the reference period by construction.
 
-**$\eta_{ik}$**: Standard deviation of $\phi_{it}$.
+**$\eta_{ik}$**: Spread of $E_{it}$ around that line,
+$\eta_{ik} = \sqrt{\sum_t (E_{it} - \zeta_{ik} T_t)^2 / (n_i - 1)}$, with
+$n_i$ the number of rows of the region.
+
+Both are in units of the outcome per $Y^{\gamma}$, like $\alpha$ and $\beta$.
+
+**Sampling.** The R reference of the method (`alphafit-diagnostics.R`)
+draws $\theta$ from a normal with mean 0 and standard deviation $\zeta$,
+and $\phi$ from a normal with mean 0 and standard deviation $\eta$, one
+value of each per draw and gamma quantile, used for every year of the
+draw. $\zeta$ is thus used as a standard deviation, although it is fit on
+the size of the residual, a mean absolute value: for a normal error with
+standard deviation $s$ that size is about $0.8 s$. The library keeps this
+convention and does not rescale $\zeta$. The reference adds $\phi$
+without the factor $Y^{\gamma}$; its income is relative to the 1980 to
+1999 mean, so that factor is close to 1 there. With the absolute income of
+the library, $\phi$ is multiplied by $Y^{\gamma}$, as in the projection
+equation.
 
 <figure class="fd-figure fd-col2" markdown="span">
 ![](figures/methodology/region_fit.svg){ loading=lazy }
@@ -157,7 +182,7 @@ when a gamma quantile is so far out that the normalized outcome overflows.
 
 ### 6. Output
 
-Each row contains 12 fields. `region` identifies the location. `gamma` is the income elasticity quantile value for this row (there are 19 rows per region, one per quantile). `alpha` and `beta` are the linear and quadratic temperature coefficients in the polynomial $D(T) = \alpha T + \beta T^2$. The variance-covariance matrix of $(\alpha, \beta)$ is given by `sigma11` (variance of alpha), `sigma12` (covariance), and `sigma22` (variance of beta), enabling joint uncertainty sampling. `rho` is the correlation between regional and global polynomial residuals, used to maintain spatial covariance in Monte Carlo draws. `zeta` is the temperature-dependent error scale and `eta` is the residual noise standard deviation; together they describe the prediction uncertainty that grows with temperature. `rsqr1` measures the polynomial fit quality and `rsqr2` measures the error model fit.
+Each row contains 13 fields. `region` identifies the location. `gamma` is the income elasticity quantile value for this row (there are 19 rows per region, one per quantile), and `quantile` is the probability of that quantile, from 0.05 to 0.95. `alpha` and `beta` are the linear and quadratic temperature coefficients in the polynomial $D(T) = \alpha T + \beta T^2$. The variance-covariance matrix of $(\alpha, \beta)$ is given by `sigma11` (variance of alpha), `sigma12` (covariance), and `sigma22` (variance of beta), enabling joint uncertainty sampling. `rho` is the correlation between regional and global polynomial residuals, used to maintain spatial covariance in Monte Carlo draws. `zeta` and `eta` are the slope and the spread of the size of the residual against temperature (section 5); together they describe the prediction uncertainty that grows with temperature. `rsqr1` measures the polynomial fit quality and `rsqr2` measures the error model fit.
 
 ## Comparison methodology (flex vs raw)
 

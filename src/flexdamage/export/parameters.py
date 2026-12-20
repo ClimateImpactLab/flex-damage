@@ -2,13 +2,13 @@
 Parameter export: Regional results to standardized CSV + JSON files.
 
 Output files (per sector/subsector):
-    {sector}__{subsector}__regional_parameters.csv   12-column parameter file
+    {sector}__{subsector}__regional_parameters.csv   13-column parameter file
     {sector}__{subsector}__global_results.json       gamma estimation results
     {sector}__{subsector}__metadata.json             run configuration and statistics
 
 With sector.layer set, the names are {sector}__{subsector}__{layer}__...
 
-CSV format (12 columns, one row per region x gamma quantile):
+CSV format (13 columns, one row per region x gamma quantile):
     region      : VARCHAR   region identifier
     gamma       : DOUBLE    gamma quantile value used
     alpha       : DOUBLE    linear temperature coefficient
@@ -17,13 +17,14 @@ CSV format (12 columns, one row per region x gamma quantile):
     sigma12     : DOUBLE    covariance of alpha, beta
     sigma22     : DOUBLE    variance of beta
     rho         : DOUBLE    correlation with global residuals
-    zeta        : DOUBLE    slope of |residuals| vs T
-    eta         : DOUBLE    std dev of residual noise
+    zeta        : DOUBLE    slope of |residuals| vs T, through the origin
+    eta         : DOUBLE    spread of |residuals| around zeta * T
     rsqr1       : DOUBLE    R^2 of regional polynomial fit
     rsqr2       : DOUBLE    R^2 of error term fit
-
-With output.quantile_column set, a 13th column follows:
     quantile    : DOUBLE    probability of the gamma quantile of the row
+
+quantile is written when output.quantile_column is set, as in every config of
+release 2.0.0; without it the file has the first 12 columns.
 """
 
 import json
