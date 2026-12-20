@@ -384,12 +384,15 @@ class DrawsTask:
             income[ssp, iam] = arrays
 
         # The columns that every leaf of the group shares are made once. What is one value
-        # for a leaf (its scenario, its cluster) is a dictionary of that value over an index
-        # of zeros, so that the stream needs no join: DuckDB does not know the length of a
-        # stream and would hash all of it
+        # for a leaf (its weight, its scenario, its cluster) is a dictionary of that value
+        # over an index of zeros, so that the stream needs no join (DuckDB does not know the
+        # length of a stream and would hash all of it) and a leaf adds only its outcome to
+        # the memory of the task: some versions of DuckDB hold every batch of a stream until
+        # the query ends
         tiled = pa.array(np.tile(np.arange(n, dtype="int32"), len(years)))
         zeros = pa.array(np.zeros(n_rows, dtype="int32"))
         text = pa.dictionary(pa.int32(), pa.string())
+        number = pa.dictionary(pa.int32(), pa.float64())
         region = pa.DictionaryArray.from_arrays(tiled, pa.array(labels))
         country = pa.DictionaryArray.from_arrays(
             tiled, pa.array(regions["country"].to_numpy(dtype=str))
@@ -402,7 +405,7 @@ class DrawsTask:
         schema = pa.schema(
             [("region", text), ("country", text), ("year", pa.int32()), ("T", pa.float64()),
              ("y", pa.float32()), ("gdppc", pa.float32()), ("pop", pa.float32()),
-             ("w", pa.float64())] + [(name, text) for name in by_leaf]
+             ("leaf_weight", number)] + [(name, text) for name in by_leaf]
         )
         outcome = self.outcome
 
@@ -419,15 +422,15 @@ class DrawsTask:
                 if not same or values[outcome].shape[1] != n:
                     raise ValueError(f"{leaf.leaf} does not list the regions of {folder}")
                 gdppc, pop = income[leaf.ssp, leaf.iam]
-                # The weight of a row: its population times the weight of its leaf
-                weight = pop.to_numpy().astype("float64") * leaf.leaf_weight
                 constants = {
                     "scenario": "_".join(str(getattr(leaf, c)) for c in self.scenario_columns),
                     "cluster": str(getattr(leaf, self.cluster)) if "cluster" in by_leaf else "",
                 }
                 yield pa.record_batch(
                     [region, country, year, temperature_column,
-                     pa.array(values[outcome].ravel()), gdppc, pop, pa.array(weight)]
+                     pa.array(values[outcome].ravel()), gdppc, pop,
+                     pa.DictionaryArray.from_arrays(
+                         zeros, pa.array([leaf.leaf_weight], type=pa.float64()))]
                     + [pa.DictionaryArray.from_arrays(zeros, pa.array([constants[name]]))
                        for name in by_leaf],
                     schema=schema,
@@ -464,7 +467,7 @@ class DrawsTask:
                     {y} AS y,
                     r.T AS T,
                     CASE WHEN r.gdppc > 0 THEN LN(CAST(r.gdppc AS DOUBLE)) END AS log_income,
-                    r.w AS w,
+                    CAST(r.pop AS DOUBLE) * CAST(r.leaf_weight AS DOUBLE) AS w,
                     {scenario} AS scenario,
                     {cluster} AS cluster
                 FROM leaf_rows r
