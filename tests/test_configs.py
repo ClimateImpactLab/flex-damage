@@ -10,8 +10,8 @@ import yaml
 from flexdamage import load_config
 
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
-INPUTS = "/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs"
-PARAMETERS = "/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/unconstrained"
+# The folders a release config names: the workflow sets them under the place of the release
+OUTPUT_FOLDERS = {"results_dir": "results", "parameters_dir": "parameters"}
 
 ALL_CONFIGS = sorted(CONFIGS_DIR.rglob("*.yaml"))
 # The configs of the release are those that set a layer
@@ -56,14 +56,14 @@ class TestConfigs:
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_names_its_input(self, path):
-        """Test that the config reads its input from the folder of its layer and resolution."""
+        """Test that the config names its input under the inputs folder, by layer and resolution."""
         config = load_config(path)
         sector = config.sector
         resolution = "country_draws" if on_draws(config) else sector.resolution or "ir"
 
-        folder = f"{INPUTS}/{sector.name}/{sector.layer}/{resolution}/"
+        folder = f"{sector.name}/{sector.layer}/{resolution}/"
         assert config.data.source.startswith(folder)
-        assert config.output.parameters_dir == PARAMETERS
+        assert {key: getattr(config.output, key) for key in OUTPUT_FOLDERS} == OUTPUT_FOLDERS
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_keeps_its_bound_without_applying_it(self, path):

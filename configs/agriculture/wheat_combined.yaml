@@ -16,7 +16,7 @@ sector:
   adaptation: na
 
 data:
-  source: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture/physical/ir/wheat_combined_ir_weighted.parquet
+  source: agriculture/physical/ir/wheat_combined_ir_weighted.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]
@@ -64,8 +64,8 @@ estimation:
         value: 0
 
 output:
-  results_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/logs
-  parameters_dir: /project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/unconstrained
+  results_dir: results
+  parameters_dir: parameters
   quantile_column: true
 
 execution:
