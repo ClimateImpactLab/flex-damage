@@ -4,9 +4,9 @@
 
 Each estimation produces three files:
 
-**regional_parameters.csv**: 12 columns, 19 rows per region.
+**regional_parameters.csv**: 13 columns, 19 rows per region.
 
-Each row contains 12 fields. `region` identifies the location. `gamma` is the income elasticity quantile value for this row (there are 19 rows per region, one per quantile). `alpha` and `beta` are the linear and quadratic temperature coefficients in the polynomial $D(T) = \alpha T + \beta T^2$. The variance-covariance matrix of $(\alpha, \beta)$ is given by `sigma11` (variance of alpha), `sigma12` (covariance), and `sigma22` (variance of beta), enabling joint uncertainty sampling. `rho` is the correlation between regional and global polynomial residuals, used to maintain spatial covariance in Monte Carlo draws. `zeta` is the temperature-dependent error scale and `eta` is the residual noise standard deviation; together they describe the prediction uncertainty that grows with temperature. `rsqr1` measures the polynomial fit quality and `rsqr2` measures the error model fit.
+Each row contains 13 fields. `region` identifies the location. `gamma` is the income elasticity quantile value for this row (there are 19 rows per region, one per quantile), and `quantile` is the probability of that quantile, from 0.05 to 0.95. `alpha` and `beta` are the linear and quadratic temperature coefficients in the polynomial $D(T) = \alpha T + \beta T^2$. The variance-covariance matrix of $(\alpha, \beta)$ is given by `sigma11` (variance of alpha), `sigma12` (covariance), and `sigma22` (variance of beta), enabling joint uncertainty sampling. `rho` is the correlation between regional and global polynomial residuals, used to maintain spatial covariance in Monte Carlo draws. `zeta` is the temperature-dependent error scale and `eta` is the residual noise standard deviation; together they describe the prediction uncertainty that grows with temperature. `rsqr1` measures the polynomial fit quality and `rsqr2` measures the error model fit.
 
 **global_results.json**: Gamma estimate, SE, R-squared, quantiles.
 
@@ -14,7 +14,26 @@ Each row contains 12 fields. `region` identifies the location. `gamma` is the in
 
 ## Using the parameters
 
-[Section to be expanded with user interface documentation]
+Each row of `regional_parameters.csv` is one region at one of the 19 quantiles
+of gamma. For a central estimate, take the row with `quantile` 0.5. To carry
+the uncertainty of gamma, draw one of the 19 rows with equal weight.
+
+The damage of a region at a warming $T$ and an income $Y$ is
+$(\alpha T + \beta T^2) Y^{\gamma}$, in the units of its sector
+([Units & sources](units.md)). In release 2.0.0, $T$ is the warming in degrees C
+relative to 2001 to 2010, and $Y$ is GDP per person.
+
+```python
+import pandas as pd
+
+p = pd.read_csv("flexdamage-parameters-v2.0.0/mortality/physical/ir/allcause/regional_parameters.csv")
+row = p[(p.region == "USA.14.608") & (p["quantile"].round(2) == 0.5)].iloc[0]
+T, Y = 2.0, 60000.0    # warming above 2001 to 2010 (degrees C), GDP per person
+damage = (row.alpha * T + row.beta * T**2) * Y ** row.gamma
+```
+
+The error terms (`rho`, `zeta`, `eta`) add the spread around this curve; the
+[Methodology](methodology.md) page shows how they enter a projection.
 
 ## Zenodo
 
@@ -111,7 +130,7 @@ import requests
 VERSION_ID = 25438335  # specific version DOI
 FILENAME = "flexdamage-parameters-v2.0.0.zip"
 
-r = requests.get(f"https://zenodo.org/records/{VERSION_ID}/files/{FILENAME}")
+r = requests.get(f"https://zenodo.org/api/records/{VERSION_ID}/files/{FILENAME}/content")
 with open(FILENAME, "wb") as f:
     f.write(r.content)
 ```
@@ -135,22 +154,45 @@ concept record, 19199918, whose latest version is 1.3.0.
 
 ### ZIP contents
 
+Release 2.0.0 has two archives with the same layout:
+`flexdamage-parameters-v2.0.0.zip`, the main set, and
+`flexdamage-parameters-v2.0.0-constrained.zip`, the constrained set.
+
 ```
-flexdamage-parameters-v1.0.0-alpha/
-├── agriculture/
-│   ├── corn/
-│   │   ├── agriculture__corn__regional_parameters.csv
-│   │   ├── agriculture__corn__global_results.json
-│   │   └── agriculture__corn__metadata.json
-│   ├── rice/
-│   │   └── ...
-│   └── ...
-└── README.md
+flexdamage-parameters-v2.0.0/
+|-- README.md
+|-- manifest.json
+|-- shapefiles/
+|   |-- impact_regions.shp, .shx, .dbf, .prj
+|-- agriculture/
+|   |-- README.md
+|   |-- physical/
+|       |-- ir/
+|       |   |-- corn/
+|       |   |   |-- regional_parameters.csv
+|       |   |   |-- global_results.json
+|       |   |   |-- metadata.json
+|       |   |-- ...
+|       |-- country_means/
+|       |   |-- corn/
+|       |   |-- ...
+|       |-- country_draws/
+|           |-- corn/
+|           |-- ...
+|-- agriculture_value/
+|   |-- valued/...
+|-- energy/
+|   |-- physical/...
+|   |-- valued/...
+|-- labor/...
+|-- mortality/...
 ```
 
-Each sector/subsector directory contains the three output files. The
-CSV is the primary file for downstream use; the JSON files contain
-metadata and global estimation results.
+Each dataset sits in `<sector>/<layer>/<resolution>/<subsector>/`. The layer is
+`physical` or `valued`. The resolution is `ir` (impact regions), `country_means`
+(countries, fitted on the means over the Monte Carlo draws) or `country_draws`
+(countries, fitted on every draw). The CSV is the file for downstream use; the
+JSON files hold the gamma estimate and the record of the run.
 
 ### Versioning
 
