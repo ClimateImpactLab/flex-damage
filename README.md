@@ -18,8 +18,8 @@ elasticity captures adaptation. The damage function is
 
 $$D_{it} = (\alpha_i T_t + \beta_i T_t^2) \cdot Y_{it}^{\gamma}$$
 
-with $T$ in °C anomaly, $Y$ in 2005 USD PPP per capita, and outcome units
-that depend on the sector. See the
+with $T$ in degrees C relative to 2001 to 2010, $Y$ in 2005 USD PPP per
+capita, and outcome units that depend on the sector. See the
 [documentation](https://climateimpactlab.github.io/flex-damage/paper.html)
 for methodology, per-sector units, and parameter format.
 
@@ -31,6 +31,12 @@ Released at impact-region (~24k regions) and country resolution:
 - **Mortality**: all-cause all-age
 - **Labor**: combined, high-risk, low-risk
 - **Energy**: total, electricity, non-electricity
+- **Agricultural value**: combined (valued layer)
+
+Results come in a physical layer, in the units of each sector, and a valued
+layer, in dollars. By country, each dataset is fitted both on the means over
+the Monte Carlo draws and on every draw, and a constrained set of parameters
+sits beside the main one.
 
 ## Quick start
 
@@ -39,9 +45,12 @@ git clone https://github.com/ClimateImpactLab/flex-damage.git
 cd flex-damage
 pip install -e .
 
-# Run one sector end-to-end (estimation + parameter export)
+# Fit corn, physical layer, by impact region, and write its parameters
 python scripts/run.py configs/agriculture/corn.yaml
 ```
+
+The inputs of the 2.0.0 configs are on Midway, under
+`/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/`.
 
 The documentation site is built and deployed to GitHub Pages by
 `.github/workflows/pages.yml`, on every push to `main` that changes the docs.
