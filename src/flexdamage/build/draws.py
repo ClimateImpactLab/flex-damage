@@ -383,21 +383,27 @@ class DrawsTask:
                 arrays.append(pa.array(values))
             income[ssp, iam] = arrays
 
-        # The columns that every leaf of the group shares are made once
+        # The columns that every leaf of the group shares are made once. What is one value
+        # for a leaf (its scenario, its cluster) is a dictionary of that value over an index
+        # of zeros, so that the stream needs no join: DuckDB does not know the length of a
+        # stream and would hash all of it
         tiled = pa.array(np.tile(np.arange(n, dtype="int32"), len(years)))
-        shared = {
-            "region": pa.DictionaryArray.from_arrays(tiled, pa.array(labels)),
-            "country": pa.DictionaryArray.from_arrays(
-                tiled, pa.array(regions["country"].to_numpy(dtype=str))
-            ),
-            "year": pa.array(np.repeat(np.asarray(years, dtype="int32"), n)),
-            "T": pa.array(np.repeat(by_year, n)),
-        }
-        schema = pa.schema([
-            ("region", shared["region"].type), ("country", shared["country"].type),
-            ("year", pa.int32()), ("T", pa.float64()), ("y", pa.float32()),
-            ("gdppc", pa.float32()), ("pop", pa.float32()), ("leaf_id", pa.int32()),
-        ])
+        zeros = pa.array(np.zeros(n_rows, dtype="int32"))
+        text = pa.dictionary(pa.int32(), pa.string())
+        region = pa.DictionaryArray.from_arrays(tiled, pa.array(labels))
+        country = pa.DictionaryArray.from_arrays(
+            tiled, pa.array(regions["country"].to_numpy(dtype=str))
+        )
+        year = pa.array(np.repeat(np.asarray(years, dtype="int32"), n))
+        temperature_column = pa.array(np.repeat(by_year, n))
+        by_leaf = [name for name in ("scenario", "cluster")
+                   if (name == "scenario" and self.scenario_columns)
+                   or (name == "cluster" and self.cluster in LEAF_KEYS)]
+        schema = pa.schema(
+            [("region", text), ("country", text), ("year", pa.int32()), ("T", pa.float64()),
+             ("y", pa.float32()), ("gdppc", pa.float32()), ("pop", pa.float32()),
+             ("w", pa.float64())] + [(name, text) for name in by_leaf]
+        )
         outcome = self.outcome
 
         def batches():
@@ -413,15 +419,21 @@ class DrawsTask:
                 if not same or values[outcome].shape[1] != n:
                     raise ValueError(f"{leaf.leaf} does not list the regions of {folder}")
                 gdppc, pop = income[leaf.ssp, leaf.iam]
-                yield pa.record_batch([
-                    shared["region"], shared["country"], shared["year"], shared["T"],
-                    pa.array(values[outcome].ravel()), gdppc, pop,
-                    pa.array(np.full(n_rows, leaf.leaf_id, dtype="int32")),
-                ], schema=schema)
+                # The weight of a row: its population times the weight of its leaf
+                weight = pop.to_numpy().astype("float64") * leaf.leaf_weight
+                constants = {
+                    "scenario": "_".join(str(getattr(leaf, c)) for c in self.scenario_columns),
+                    "cluster": str(getattr(leaf, self.cluster)) if "cluster" in by_leaf else "",
+                }
+                yield pa.record_batch(
+                    [region, country, year, temperature_column,
+                     pa.array(values[outcome].ravel()), gdppc, pop, pa.array(weight)]
+                    + [pa.DictionaryArray.from_arrays(zeros, pa.array([constants[name]]))
+                       for name in by_leaf],
+                    schema=schema,
+                )
 
         con.register("leaf_rows", pa.RecordBatchReader.from_batches(schema, batches()))
-        con.register("draws_leaves", pa.Table.from_pandas(
-            leaves[["leaf_id"] + LEAF_KEYS + ["leaf_weight"]], preserve_index=False))
 
         if entry["per_person"]:
             # A total of the region, put per person with the rule of the inputs on means
@@ -429,12 +441,13 @@ class DrawsTask:
                  "THEN CAST(r.y AS DOUBLE) / CAST(r.pop AS DOUBLE) END")
         else:
             y = "CAST(r.y AS DOUBLE)"
-        scenario = " || '_' || ".join(f"CAST(l.{c} AS VARCHAR)" for c in self.scenario_columns)
+        scenario = "CAST(NULL AS VARCHAR)"
+        if self.scenario_columns:
+            scenario = "CAST(r.scenario AS VARCHAR)"
         if self.cluster is None:
             cluster = "CAST(NULL AS VARCHAR)"
         else:
-            source = "r" if self.cluster == "country" else "l"
-            cluster = f"CAST({source}.{self.cluster} AS VARCHAR)"
+            cluster = f"CAST(r.{'country' if self.cluster == 'country' else 'cluster'} AS VARCHAR)"
         con.execute(f"""
             CREATE OR REPLACE VIEW standardized AS
             SELECT
@@ -451,11 +464,10 @@ class DrawsTask:
                     {y} AS y,
                     r.T AS T,
                     CASE WHEN r.gdppc > 0 THEN LN(CAST(r.gdppc AS DOUBLE)) END AS log_income,
-                    CAST(r.pop AS DOUBLE) * l.leaf_weight AS w,
-                    CAST({scenario or "NULL"} AS VARCHAR) AS scenario,
+                    r.w AS w,
+                    {scenario} AS scenario,
                     {cluster} AS cluster
                 FROM leaf_rows r
-                JOIN draws_leaves l ON r.leaf_id = l.leaf_id
             )
             WHERE ISFINITE(y) AND ISFINITE(T) AND ISFINITE(log_income) AND ISFINITE(w) AND w > 0
         """)

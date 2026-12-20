@@ -367,6 +367,10 @@ def run_map(
             con.execute(f"SET threads = {threads}")
         if memory_gb:
             con.execute(f"SET memory_limit = '{memory_gb:.1f}GB'")
+        # The joins of a map run as they are written, the rows of the task on the left and
+        # the small table on the right, which is the side DuckDB hashes. Left to choose,
+        # it takes a stream of rows, whose length it does not know, for the small side
+        con.execute("SET disabled_optimizers TO 'join_order,build_side_probe_side'")
         task.open(con)
         con.execute(f"COPY ({MAP_SQL[round_name](settings)}) TO '{part}' (FORMAT PARQUET)")
         rows_read = con.execute(

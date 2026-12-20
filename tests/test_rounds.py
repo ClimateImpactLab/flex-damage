@@ -143,7 +143,8 @@ class RecordingTask(TableTask):
 
     def open(self, con):
         settings = con.execute(
-            "SELECT current_setting('threads'), current_setting('memory_limit')"
+            "SELECT current_setting('threads'), current_setting('memory_limit'), "
+            "current_setting('disabled_optimizers')"
         ).fetchone()
         Path(f"{self.path}.settings").write_text(json.dumps([str(value) for value in settings]))
         super().open(con)
@@ -379,7 +380,8 @@ class TestRounds:
 
         settings = [json.loads(Path(f"{task.path}.settings").read_text()) for task in tasks]
         assert seen == ([workers] if workers > 1 else [])
-        assert settings == [[threads, limit]] * 4
+        # The joins of a map run as written: DuckDB does not choose the side it hashes
+        assert settings == [[threads, limit, "join_order,build_side_probe_side"]] * 4
 
     def test_inputs_changed_between_rounds(self, draws_config, temp_dir):
         """Test that a task whose file changed after round a stops the reduce of a later round."""

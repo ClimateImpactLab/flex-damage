@@ -380,6 +380,29 @@ class TestDrawsSource:
         with pytest.raises(Exception, match="does not list the regions"):
             rows_of_the_task()
 
+    def test_stream_of_a_task_needs_no_join(self, two_sources, temp_dir):
+        """Test that the rows of a task come with no join: DuckDB would hash the whole stream."""
+        import duckdb
+
+        from_draws, _ = two_sources()
+        from_draws["data"]["columns"]["cluster"] = "batch"
+        path = temp_dir / "draws.yaml"
+        path.write_text(yaml.dump(from_draws))
+        task = draws_tasks(load_config(path))[0]
+        con = duckdb.connect()
+        try:
+            task.open(con)
+            plan = con.execute("EXPLAIN SELECT * FROM standardized").fetchall()[0][1]
+            rows = con.execute(
+                "SELECT scenario, cluster, COUNT(*) FROM standardized GROUP BY ALL ORDER BY ALL"
+            ).fetchall()
+        finally:
+            con.close()
+
+        assert "JOIN" not in plan and "ARROW_SCAN" in plan
+        assert rows == [("rcp45_SSP2", "batch0", 120), ("rcp45_SSP2", "batch1", 60),
+                        ("rcp45_SSP3", "batch0", 120), ("rcp45_SSP3", "batch1", 120)]
+
     def test_config_must_fit_the_folder(self, two_sources, temp_dir):
         """Test that a draws folder needs the sums backend and columns it has."""
         from_draws, _ = two_sources()
