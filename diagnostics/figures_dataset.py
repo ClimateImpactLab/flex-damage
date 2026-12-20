@@ -190,9 +190,6 @@ def gamma_panel(d, nss):
         g = ns.global_results
         q = g.get("gamma_quantiles") or [g["gamma"]] * 19
         ax.plot(q, [yy * top] * len(q), "|", color="black", ms=4, mew=0.6)
-        c = g.get("gamma_comparison")
-        if c:
-            ax.plot(c["gamma"], yy * top, "x", color=fs.GREY["ref"], ms=3.5, mew=0.8)
         f = g.get("gamma_fitted")
         if f:
             ax.plot(f["gamma"], yy * top, "D", mfc="white", mec="black", ms=3, mew=0.6)
@@ -207,8 +204,7 @@ def gamma_panel(d, nss):
     ax.set_xlabel("Income elasticity, " + r"$\gamma$")
     h = [Line2D([], [], color="black", lw=1, label="Impact regions"),
          Line2D([], [], color="black", lw=1, ls=(0, (3, 1.5)), label="Countries"),
-         Line2D([], [], color="black", marker="|", lw=0, ms=4, label="19 quantiles (rows)"),
-         Line2D([], [], color=fs.GREY["ref"], marker="x", lw=0, ms=3.5, label="1986 to 2005 temperature")]
+         Line2D([], [], color="black", marker="|", lw=0, ms=4, label="19 quantiles (rows)")]
     if any(ns.global_results.get("gamma_fitted") for ns in nss.values()):
         h.append(Line2D([], [], color="black", marker="D", mfc="white", lw=0, ms=3, label="Fitted, beside the fixed"))
     if spec.unit_class != "open":
