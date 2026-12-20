@@ -37,6 +37,7 @@ use the concept DOI.
 
 | Version | Date | DOI | Main changes |
 |---------|------|-----|---------|
+| 2.0.0 | 2026-12-20 | [10.5281/zenodo.25438335](https://zenodo.org/records/25438335) | Gamma is an income elasticity with a unit class per dataset; physical and valued layers; a `quantile` column; by country, fits on the means over the Monte Carlo draws (`_country_means`) and on every draw (`_country_draws`); temperature relative to 2001 to 2010; a constrained set beside the main one. |
 | 1.3.1 | 2026-09-30 | [10.5281/zenodo.23048639](https://zenodo.org/records/23048639) | Documentation only: corrected the T variable description in all 49 parameter READMEs (now "global mean temperature anomaly relative to the 1986 to 2005 climatology") and switched damage-function notation from M to D. No parameter values changed. |
 | 1.3.0 | 2026-04-30 | [10.5281/zenodo.19916065](https://zenodo.org/records/19916065) | Country-level parameters added for every sector, alongside the impact-region variants. Energy also ships an unconstrained country diagnostic. |
 | 1.1.0 | 2026-04-23 | [10.5281/zenodo.19712742](https://zenodo.org/records/19712742) | All sectors at impact-region resolution: agriculture (8 crops), mortality (all-cause all-age), labor (3 subgroups), energy (3 subsectors). |
@@ -52,25 +53,25 @@ This is the recommended way for users who want the latest parameters.
 **Shell (curl with follow-redirects):**
 ```bash
 # Resolve the concept DOI to the latest record, then list files
-curl -sL "https://zenodo.org/api/records/19199918/versions/latest" \
+curl -sL "https://zenodo.org/api/records/23048638/versions/latest" \
     | python -c "import json,sys; r=json.load(sys.stdin); print(r['id']); \
                  print('\n'.join(f['links']['self'] for f in r['files']))"
 
 # Or just grab the zip directly from the DOI-resolved URL
-curl -sLO "$(curl -sL https://zenodo.org/api/records/19199918/versions/latest \
+curl -sLO "$(curl -sL https://zenodo.org/api/records/23048638/versions/latest \
     | python -c "import json,sys; r=json.load(sys.stdin); \
                  print(next(f['links']['self'] for f in r['files'] if f['key'].endswith('.zip')))")"
 unzip flexdamage-parameters-v*.zip
 ```
 
-Replace `19199918` with the actual concept DOI number for this dataset
-(find it on any Zenodo record page under "Cite all versions").
+`23048638` is the concept DOI of the parameters, 10.5281/zenodo.23048638, the
+one every Zenodo record page shows under "Cite all versions".
 
 **Python (requests):**
 ```python
 import requests
 
-CONCEPT_ID = 19199918  # concept DOI numeric part
+CONCEPT_ID = 23048638  # concept DOI numeric part
 
 # Resolve to latest version
 r = requests.get(f"https://zenodo.org/api/records/{CONCEPT_ID}/versions/latest")
@@ -98,8 +99,8 @@ exact parameters you used.
 **Shell:**
 ```bash
 # Replace with your desired version record ID and its zip file name
-VERSION_ID=23048639
-FILENAME=flexdamage-parameters-v1.3.1.zip
+VERSION_ID=25438335
+FILENAME=flexdamage-parameters-v2.0.0.zip
 curl -sL -O "https://zenodo.org/api/records/${VERSION_ID}/files/${FILENAME}/content"
 ```
 
@@ -107,8 +108,8 @@ curl -sL -O "https://zenodo.org/api/records/${VERSION_ID}/files/${FILENAME}/cont
 ```python
 import requests
 
-VERSION_ID = 23048639  # specific version DOI
-FILENAME = "flexdamage-parameters-v1.3.1.zip"
+VERSION_ID = 25438335  # specific version DOI
+FILENAME = "flexdamage-parameters-v2.0.0.zip"
 
 r = requests.get(f"https://zenodo.org/records/{VERSION_ID}/files/{FILENAME}")
 with open(FILENAME, "wb") as f:
@@ -120,7 +121,7 @@ with open(FILENAME, "wb") as f:
 ```python
 import requests
 
-CONCEPT_ID = 19199918
+CONCEPT_ID = 23048638
 r = requests.get(f"https://zenodo.org/api/records/{CONCEPT_ID}/versions")
 for hit in r.json()["hits"]["hits"]:
     v = hit["metadata"]["version"]
@@ -128,6 +129,9 @@ for hit in r.json()["hits"]["hits"]:
     date = hit["metadata"]["publication_date"]
     print(f"  v{v:<12} id={rid:<10} published={date}")
 ```
+
+This lists 1.3.1 and later. Versions 1.0.0-alpha to 1.3.0 sit under an earlier
+concept record, 19199918, whose latest version is 1.3.0.
 
 ### ZIP contents
 
@@ -157,4 +161,4 @@ data. The concept DOI automatically resolves to the latest version.
 
 ### Citation
 
-Rising, J. and Cadavid Sanchez, S. (2026). Flexible Damage Function Parameters for Climate Impact Assessment (Version 1.3.1) [Data set]. Zenodo. https://zenodo.org/records/23048639
+Rising, J. and Cadavid Sanchez, S. (2026). Flexible Damage Function Parameters for Climate Impact Assessment (Version 2.0.0) [Data set]. Zenodo. https://doi.org/10.5281/zenodo.25438335
