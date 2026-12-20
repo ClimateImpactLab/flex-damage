@@ -193,9 +193,13 @@ def build_ir_draws(
     leaves = list_leaves(store, module.FILES[layer])
     if leaves.empty:
         raise ValueError(f"No leaf under {store}")
-    in_scenarios = np.ones(len(leaves), dtype=bool)
-    for key, allowed in getattr(module, "SCENARIOS", {}).items():
-        in_scenarios &= leaves[key].isin(allowed).to_numpy()
+    scenarios = getattr(module, "SCENARIOS", {})
+    in_scenarios = np.zeros(len(leaves), dtype=bool)
+    for allowed in [scenarios] if isinstance(scenarios, dict) else scenarios:
+        in_set = np.ones(len(leaves), dtype=bool)
+        for key, values in allowed.items():
+            in_set &= leaves[key].isin(values).to_numpy()
+        in_scenarios |= in_set
     jobs = [(sector, leaf, layer, year_list) for leaf in leaves.loc[in_scenarios, "leaf"]]
     if workers > 1:
         context = multiprocessing.get_context("spawn")
@@ -229,8 +233,7 @@ def build_ir_draws(
         raise ValueError(f"No leaf under {store} can be used, the first: {first_reason}")
 
     # The regions, in the order of the arrays of a leaf
-    variable = next(iter(module.VARIABLES.values()))
-    regions = read_leaf(Path(used["leaf"].iloc[0]) / module.FILES[layer][0], [variable], [first])[0]
+    regions = read_leaf(Path(used["leaf"].iloc[0]) / module.FILES[layer][0], [], [first])[0]
     region_table = pd.DataFrame({
         "position": np.arange(len(regions), dtype="int32"),
         "region": regions,

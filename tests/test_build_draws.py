@@ -222,7 +222,8 @@ def rows_of(folder, outcome):
     leaves = pd.read_parquet(folder / "leaves.parquet")
     frames = []
     for leaf in leaves[leaves["usable"]].itertuples():
-        regions, values = labor.leaf_values(leaf.leaf, entry["layer"], YEARS, [outcome])
+        module = SECTORS[entry["sector"]]
+        regions, values = module.leaf_values(leaf.leaf, entry["layer"], YEARS, [outcome])
         frames.append(pd.DataFrame({
             "region": np.tile(regions, len(YEARS)),
             "year": np.repeat(YEARS, len(regions)),
@@ -236,7 +237,7 @@ def rows_of(folder, outcome):
     rows["weight"] = rows["pop"].astype(float) * rows["leaf_weight"]
     if entry["per_person"]:
         rows["outcome"] = rows["outcome"] / rows["pop"].astype(float)
-    return rows
+    return rows[rows["outcome"].notna()]
 
 
 @pytest.fixture

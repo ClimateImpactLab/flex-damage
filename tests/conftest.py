@@ -240,9 +240,16 @@ LABOR_FILES = [
     "uninteracted_main_model-histclim-wage-levels.nc4",
 ]
 LABOR_VARIABLES = ["rebased", "highriskimpacts", "lowriskimpacts"]
+MORTALITY_FILES = [
+    "Agespec_interaction_response-combined.nc4",
+    "Agespec_interaction_response-combined-histclim.nc4",
+    "Agespec_interaction_response-combined-costs.nc4",
+]
+COSTS_END_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
+COSTS_UNLABELLED = ("batch0", "rcp85", "CCSM4", "low", "SSP3")
 
 
-def write_leaf_file(path, variables, years, regions, rng, scale=1.0):
+def write_leaf_file(path, variables, years, regions, rng, scale=1.0, labels=True):
     """Write a file laid out like one of a leaf: variables by year and region, a year per chunk."""
     import netCDF4
 
@@ -251,9 +258,10 @@ def write_leaf_file(path, variables, years, regions, rng, scale=1.0):
         ds.createDimension("year", len(years))
         ds.createDimension("region", len(regions))
         ds.createVariable("year", "i4", ("year",))[:] = list(years)
-        labels = ds.createVariable("regions", str, ("region",))
-        for k, region in enumerate(regions):
-            labels[k] = region
+        if labels:
+            names = ds.createVariable("regions", str, ("region",))
+            for k, region in enumerate(regions):
+                names[k] = region
         for name in variables:
             variable = ds.createVariable(name, "f4", ("year", "region"), chunksizes=(1, len(regions)))
             variable[:] = (scale * rng.normal(0, 1, (len(years), len(regions)))).astype("float32")
@@ -330,3 +338,34 @@ def projection_store(temp_dir) -> dict:
     ).to_zarr(econ)
     return {"store": store, "climate": climate, "econ": econ, "weights": weights,
             "leaves": leaves}
+
+
+@pytest.fixture
+def mortality_store(projection_store) -> dict:
+    """
+    A mortality projection store beside the temperature file, income store and weights tables.
+
+    The 48 leaves of the labor store with the three files of mortality: one has a costs file
+    without region labels, one a costs file that ends in 2020. Two more leaves: one of a
+    scenario the fits do not use, and one of a batch without costs files.
+    """
+    rng = np.random.default_rng(15)
+    store = projection_store["store"].parent / "mortality"
+    leaves = [leaf for leaf in projection_store["leaves"] if leaf[2] != "MIROC5"] + [
+        ("batch0", "rcp45", "CCSM4", "high", "SSP5"),
+        ("batch15", "rcp85", "inmcm4", "low", "SSP3"),
+    ]
+    for leaf in leaves:
+        folder = store.joinpath(*leaf)
+        folder.mkdir(parents=True)
+        for name in MORTALITY_FILES:
+            costs = name.endswith("-costs.nc4")
+            if costs and leaf[0] == "batch15":
+                continue
+            years = range(2008, 2021) if costs and leaf == COSTS_END_EARLY else range(2008, 2022)
+            write_leaf_file(
+                folder / name, ["costs_lb", "costs_ub"] if costs else ["rebased"], years,
+                STORE_REGIONS, rng, scale=1.0 if costs else 1e-4,
+                labels=not (costs and leaf == COSTS_UNLABELLED),
+            )
+    return {**projection_store, "store": store, "leaves": leaves}
