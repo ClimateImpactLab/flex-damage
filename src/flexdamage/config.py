@@ -206,10 +206,11 @@ class GammaSettings(BaseModel):
                     "which is still reported",
     )
 
-    backend: Literal["pyfixest", "fixest"] = Field(
+    backend: Literal["pyfixest", "fixest", "sums"] = Field(
         "pyfixest",
-        description="Backend for fixed-effects regression: pyfixest (Python, default) or "
-                    "fixest (R via subprocess; ~50-200x faster on large data, requires R + fixest + data.table + jsonlite installed)",
+        description="Backend for fixed-effects regression: pyfixest (Python, default), "
+                    "fixest (R via subprocess; ~50-200x faster on large data, requires R + fixest + data.table + jsonlite installed) or "
+                    "sums (the exact solution from sums by group and year, the rows stay in DuckDB)",
     )
 
     temperature_bins: float = Field(

@@ -20,13 +20,18 @@ in ~30 seconds.
 """
 
 import logging
-from typing import Dict, List
+import os
+import tempfile
+from pathlib import Path
+from typing import Dict, List, Optional
 
 import duckdb
 import numpy as np
+import pandas as pd
 from scipy.stats import norm
 
 from ..config import RunConfig
+from .cells import fit_cells
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +226,7 @@ def _fit_gamma(con: duckdb.DuckDBPyConnection, config: RunConfig, temperature: s
           AND w > 0
           {trim_clause}"""
 
-    df = con.execute(f"""
+    rows_sql = f"""
         SELECT
             {y_expr} AS y,
             log_income,
@@ -231,11 +236,20 @@ def _fit_gamma(con: duckdb.DuckDBPyConnection, config: RunConfig, temperature: s
         FROM standardized
         WHERE {where}
           {zero_clause}
-    """).df()
+    """
 
-    n_obs = len(df)
-    n_groups = df["fe_group"].nunique()
-    n_years = df["year"].nunique()
+    # The sums backend keeps the rows in DuckDB and pulls the sums of their cells
+    backend = getattr(gamma_config, "backend", "pyfixest")
+    if backend == "sums":
+        cells = _cell_sums(con, rows_sql, config.data.columns.cluster)
+        n_obs = int(cells["n"].sum())
+        n_groups = cells["fe_group"].nunique()
+        n_years = cells["year"].nunique()
+    else:
+        df = con.execute(rows_sql).df()
+        n_obs = len(df)
+        n_groups = df["fe_group"].nunique()
+        n_years = df["year"].nunique()
     logger.info(f"Gamma estimation: {n_obs:,} obs, {n_groups:,} FE groups, {n_years} years")
 
     if n_obs < 10:
@@ -260,8 +274,13 @@ def _fit_gamma(con: duckdb.DuckDBPyConnection, config: RunConfig, temperature: s
         "negative_weight_share": negative_weight_share,
     }
 
-    # Step 2: dispatch on backend (pyfixest default, R fixest opt-in)
-    backend = getattr(gamma_config, "backend", "pyfixest")
+    # Step 2: dispatch on backend (pyfixest default, sums and R fixest opt-in)
+    if backend == "sums":
+        result = _estimate_gamma_on_sums(
+            con, rows_sql, cells, n_quantiles, config.data.columns.cluster
+        )
+        return {**result, "n_obs": n_obs, "n_fe_groups": n_groups, **sample}
+
     if backend == "fixest":
         try:
             result = _estimate_gamma_fixest_r(
@@ -347,6 +366,74 @@ def _fit_gamma(con: duckdb.DuckDBPyConnection, config: RunConfig, temperature: s
         "gamma_quantiles": gamma_quantiles,
         "backend": "pyfixest",
         **sample,
+    }
+
+
+def _cell_sums(
+    con: duckdb.DuckDBPyConnection, rows_sql: str, cluster: Optional[str]
+) -> pd.DataFrame:
+    """Return the sums of the rows of the gamma regression by group, year and cluster."""
+    keys = "fe_group, year" + (", cluster" if cluster else "")
+    return con.execute(f"""
+        SELECT
+            {keys},
+            COUNT(*) AS n,
+            FSUM(w) AS sum_w,
+            FSUM(w * log_income) AS sum_wx,
+            FSUM(w * y) AS sum_wy,
+            FSUM(w * log_income * log_income) AS sum_wxx,
+            FSUM(w * log_income * y) AS sum_wxy,
+            FSUM(w * y * y) AS sum_wyy
+        FROM ({rows_sql})
+        GROUP BY {keys}
+        ORDER BY {keys}
+    """).df()
+
+
+def _estimate_gamma_on_sums(
+    con: duckdb.DuckDBPyConnection,
+    rows_sql: str,
+    cells: pd.DataFrame,
+    n_quantiles: int,
+    cluster: Optional[str],
+) -> Dict:
+    """Fit the gamma regression on the sums of its cells, the exact least squares solution."""
+    fit = fit_cells(cells, group=["fe_group"], cluster="cluster" if cluster else None)
+
+    # The HC1 standard error needs the rows: their scores from the effects of the cells
+    keys = "fe_group, year" + (", cluster" if cluster else "")
+    fd, effects_path = tempfile.mkstemp(suffix=".parquet", prefix="flexdamage_effects_")
+    os.close(fd)
+    try:
+        fit.effects.to_parquet(effects_path, index=False)
+        sum_squared_scores = con.execute(f"""
+            SELECT FSUM(POWER(
+                r.w * (r.log_income - e.effect_x)
+                * ((r.y - e.effect_y) - ({fit.gamma!r}) * (r.log_income - e.effect_x)), 2))
+            FROM ({rows_sql}) r
+            JOIN read_parquet('{effects_path}') e USING ({keys})
+        """).fetchone()[0]
+    finally:
+        Path(effects_path).unlink(missing_ok=True)
+
+    gamma = fit.gamma
+    gamma_se_iid = fit.se_iid
+    gamma_se_hc1 = fit.se_hc1(sum_squared_scores)
+    gamma_se_clustered = fit.se_clustered
+    gamma_se = gamma_se_clustered  # primary SE
+
+    logger.info(f"Gamma SE comparison: IID={gamma_se_iid:.6f}, HC1={gamma_se_hc1:.6f}, Clustered={gamma_se_clustered:.6f}")
+    logger.info(f"Gamma: {gamma:.6f} (SE: {gamma_se:.6f}, R^2: {fit.r_squared:.4f}) on cell sums")
+
+    return {
+        "gamma": gamma,
+        "gamma_se": gamma_se,
+        "gamma_se_iid": gamma_se_iid,
+        "gamma_se_hc1": gamma_se_hc1,
+        "gamma_se_clustered": gamma_se_clustered,
+        "r_squared": fit.r_squared,
+        "gamma_quantiles": _compute_quantiles(gamma, gamma_se, n_quantiles),
+        "backend": "sums",
     }
 
 
