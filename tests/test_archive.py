@@ -73,6 +73,21 @@ def describe_dataset(folder, dataset, sector, constraints=None):
     path.write_text(json.dumps(metadata))
 
 
+def write_run(folder, preset, names=("mortality__allcause__physical",)):
+    """Write a folder of datasets with a layer, all fitted with one constraint preset."""
+    folder.mkdir()
+    for name in names:
+        write_dataset(folder, name)
+        sector, subsector, layer = name.split("__")
+        describe_dataset(folder, name, {"name": sector, "subsector": subsector, "layer": layer})
+        path = folder / f"{name}__metadata.json"
+        metadata = json.loads(path.read_text())
+        if preset is not None:
+            metadata["estimation"] = {"constraint_preset": preset}
+        path.write_text(json.dumps(metadata))
+    return folder
+
+
 def add_quantile_column(folder, name, probabilities=(0.25, 0.5, 0.75, 0.25, 0.5, 0.75)):
     """Add the quantile column to the parameters file of a dataset, three rows per region."""
     path = folder / f"{name}__regional_parameters.csv"
@@ -425,6 +440,184 @@ class TestArchive:
             "mortality/physical/ir/allcause",
             "mortality/valued/ir/allcause",
         ]
+
+    def test_country_variants_are_folders_of_the_archive(self, uploader, temp_dir):
+        """Test that the datasets by country on means and on draws go to folders of their own."""
+        results_dir = temp_dir / "results"
+        results_dir.mkdir()
+        for subsector in ["allcause", "allcause_country_means", "allcause_country_draws"]:
+            name = f"mortality__{subsector}__physical"
+            write_dataset(results_dir, name)
+            sector = {"name": "mortality", "subsector": subsector, "layer": "physical"}
+            if subsector != "allcause":
+                sector["resolution"] = "country"
+            describe_dataset(results_dir, name, sector)
+
+        datasets = uploader.collect_datasets(results_dir)
+        zip_path, _, manifest_json = uploader.build_zip(results_dir, "0.0.0", temp_dir, datasets)
+        entries = json.loads(manifest_json)["datasets"]
+        readme = uploader.generate_readme("0.0.0", datasets)
+        sector_readme = uploader.generate_sector_readme("mortality", datasets)
+
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+        paths = [
+            "mortality/physical/country_draws/allcause/",
+            "mortality/physical/country_means/allcause/",
+            "mortality/physical/ir/allcause/",
+        ]
+        assert sorted(entry["path"] for entry in entries) == paths
+        assert sorted(entry["resolution"] for entry in entries) == [
+            "country_draws", "country_means", "ir"
+        ]
+        assert {entry["subsector"] for entry in entries} == {"allcause"}
+        for path in paths:
+            assert f"flexdamage-parameters-v0.0.0/{path}regional_parameters.csv" in names
+        for text in (readme, sector_readme):
+            assert "country_means/ holds the datasets by country fitted on the means" in " ".join(
+                text.split()
+            )
+            assert "country_draws/ holds the datasets by country fitted on every draw" in " ".join(
+                text.split()
+            )
+        assert 'pd.read_csv("physical/country_means/allcause/regional_parameters.csv")' in sector_readme
+
+    def test_texts_without_country_variants_do_not_name_them(self, uploader, temp_dir):
+        """Test that the texts say nothing of the folders by country that the datasets do not have."""
+        for subsector in ["allcause", "allcause_country"]:
+            name = f"mortality__{subsector}__physical"
+            write_dataset(temp_dir, name)
+            sector = {"name": "mortality", "subsector": subsector, "layer": "physical"}
+            describe_dataset(temp_dir, name, sector)
+
+        datasets = uploader.collect_datasets(temp_dir)
+        texts = uploader.generate_readme("0.0.0", datasets) + uploader.generate_sector_readme(
+            "mortality", datasets
+        )
+
+        assert "country_means" not in texts and "country_draws" not in texts
+        assert 'pd.read_csv("physical/country/allcause/regional_parameters.csv")' in texts
+
+    def test_constrained_run_has_an_archive_of_its_own(self, uploader, temp_dir):
+        """Test that the archive of a run names it, and the constrained run has its own file."""
+        main_dir = write_run(temp_dir / "unconstrained", "none")
+        second_dir = write_run(temp_dir / "constrained", "bounds")
+        main = uploader.collect_datasets(main_dir)
+        second = uploader.collect_datasets(second_dir)
+
+        main_zip, _, main_manifest = uploader.build_zip(
+            main_dir, "0.0.0", temp_dir, main, "unconstrained"
+        )
+        second_zip, _, second_manifest = uploader.build_zip(
+            second_dir, "0.0.0", temp_dir, second, "constrained"
+        )
+
+        assert main_zip.name == "flexdamage-parameters-v0.0.0.zip"
+        assert second_zip.name == "flexdamage-parameters-v0.0.0-constrained.zip"
+        assert json.loads(main_manifest)["run"] == "unconstrained"
+        assert json.loads(main_manifest)["constraint_preset"] == "none"
+        assert json.loads(second_manifest)["run"] == "constrained"
+        assert json.loads(second_manifest)["constraint_preset"] == "bounds"
+        with zipfile.ZipFile(second_zip) as zf:
+            names = zf.namelist()
+            readme = zf.read("flexdamage-parameters-v0.0.0-constrained/README.md").decode()
+        assert all(name.startswith("flexdamage-parameters-v0.0.0-constrained/") for name in names)
+        assert "This archive holds the constrained run" in readme
+        assert "flexdamage-parameters-v0.0.0.zip" in readme
+        main_readme = uploader.generate_readme("0.0.0", main, "unconstrained")
+        assert "This archive holds the main run" in main_readme
+        assert "flexdamage-parameters-v0.0.0-constrained.zip" in main_readme
+        description = uploader.build_zenodo_metadata("0.0.0", main_readme, main, two_runs=True)
+        assert "two archives" in description["description"]
+
+    def test_release_2_0_0_says_which_code_wrote_its_files(self, uploader):
+        """Test that the texts of release 2.0.0 name the code and the environment of its files."""
+        readme = " ".join(uploader.generate_readme("2.0.0", []).split())
+        metadata = uploader.build_zenodo_metadata("2.0.0", readme, [])
+        environment = "Python 3.11.12, pyfixest 0.50.1, duckdb 1.5.2, numpy 2.4.4 and pandas 3.0.2"
+
+        for text in (readme, metadata["notes"]):
+            assert "written by the code at commit 1c9eea4" in text
+            assert "on every draw by the code at 366f12a" in text
+            assert environment in text
+            assert "rho is 0 in the regions whose outcome has no variation" in text
+
+    def test_other_versions_have_no_note_on_their_files(self, uploader):
+        """Test that a version without a note says nothing of the code that wrote its files."""
+        readme = uploader.generate_readme("0.0.0", [])
+
+        assert "written by the code" not in readme
+        assert uploader.build_zenodo_metadata("0.0.0", readme, [])["notes"] == ""
+
+    def test_archive_without_a_run_does_not_name_one(self, uploader, temp_dir):
+        """Test that the texts and the manifest of a single archive say nothing of runs."""
+        results_dir = write_run(temp_dir / "results", "none")
+        datasets = uploader.collect_datasets(results_dir)
+
+        zip_path, _, manifest_json = uploader.build_zip(results_dir, "0.0.0", temp_dir, datasets)
+        readme = uploader.generate_readme("0.0.0", datasets)
+        description = uploader.build_zenodo_metadata("0.0.0", readme, datasets)["description"]
+
+        assert zip_path.name == "flexdamage-parameters-v0.0.0.zip"
+        assert "run" not in json.loads(manifest_json)
+        assert "This archive holds" not in readme and "two archives" not in description
+
+    @pytest.mark.parametrize("preset", ["none", "rules", None])
+    def test_run_takes_the_datasets_of_its_preset_alone(self, uploader, temp_dir, preset):
+        """Test that a dataset fitted with another preset, or with none recorded, is refused."""
+        results_dir = write_run(temp_dir / "results", preset)
+        datasets = uploader.collect_datasets(results_dir)
+
+        refused = "mortality__allcause__physical__regional_parameters.csv"
+        with pytest.raises(ValueError, match=refused):
+            uploader.check_run(datasets, "constrained")
+        if preset == "none":
+            uploader.check_run(datasets, "unconstrained")
+
+    def test_two_runs_must_hold_the_same_datasets(self, uploader, temp_dir):
+        """Test that a dataset in one run alone is refused, by its folder in the archive."""
+        names = ("mortality__allcause__physical", "mortality__allcause__valued")
+        main = uploader.collect_datasets(write_run(temp_dir / "unconstrained", "none", names))
+        second = uploader.collect_datasets(write_run(temp_dir / "constrained", "bounds", names[:1]))
+
+        with pytest.raises(ValueError, match="mortality/valued/ir/allcause"):
+            uploader.check_same_datasets(main, second)
+        uploader.check_same_datasets(main, main)
+
+    def test_build_with_a_constrained_folder_writes_two_archives(
+        self, uploader, temp_dir, monkeypatch
+    ):
+        """Test that the build of two folders writes the main archive and the constrained one."""
+        main_dir = write_run(temp_dir / "unconstrained", "none")
+        second_dir = write_run(temp_dir / "constrained", "bounds")
+        output_dir = temp_dir / "release"
+        monkeypatch.setattr(uploader, "_load_env", lambda: None)
+        monkeypatch.setattr(uploader, "IR_SHAPEFILE", temp_dir / "missing.shp")
+        monkeypatch.setattr(sys, "argv", [
+            "zenodo_upload.py", "--build", "--version", "0.0.0", "--input-dir", str(main_dir),
+            "--constrained-dir", str(second_dir), "--output-dir", str(output_dir),
+        ])
+
+        uploader.main()
+
+        assert (output_dir / "flexdamage-parameters-v0.0.0.zip").exists()
+        assert (output_dir / "flexdamage-parameters-v0.0.0-constrained.zip").exists()
+        assert "This archive holds the main run" in (output_dir / "README.md").read_text()
+        assert json.loads((output_dir / "manifest.json").read_text())["run"] == "unconstrained"
+
+    def test_build_refuses_runs_in_the_wrong_folders(self, uploader, temp_dir, monkeypatch):
+        """Test that the build stops when the two folders are given the other way round."""
+        main_dir = write_run(temp_dir / "unconstrained", "none")
+        second_dir = write_run(temp_dir / "constrained", "bounds")
+        monkeypatch.setattr(uploader, "_load_env", lambda: None)
+        monkeypatch.setattr(sys, "argv", [
+            "zenodo_upload.py", "--build", "--version", "0.0.0", "--input-dir", str(second_dir),
+            "--constrained-dir", str(main_dir), "--output-dir", str(temp_dir / "release"),
+        ])
+
+        with pytest.raises(SystemExit):
+            uploader.main()
+        assert not list((temp_dir / "release").glob("*.zip"))
 
     def test_resolution_is_read_from_the_metadata(self, uploader, temp_dir):
         """Test that a subsector without a suffix takes the resolution of its metadata."""

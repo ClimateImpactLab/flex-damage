@@ -6,6 +6,8 @@ Creates a professional release with:
 - README.md (visible on Zenodo page)
 - manifest.json (machine-readable index)
 - flexdamage-parameters-v{version}.zip (organized data)
+- flexdamage-parameters-v{version}-constrained.zip, with --constrained-dir:
+  the same datasets fitted with the preset bounds
 
 Usage:
     # Build the ZIP with proper structure
@@ -32,6 +34,7 @@ import logging
 import os
 import re
 import sys
+import textwrap
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -93,6 +96,98 @@ SECTORS = {
         "resolutions": ["ir"],
     },
 }
+
+
+# Suffixes of a subsector by country, the longest first. Each is a folder of the
+# archive. The last two say what the dataset is fitted on.
+COUNTRY_SUFFIXES = ("_country_unconstrained", "_country_means", "_country_draws", "_country")
+
+# What the folders by country of release 2.0.0 hold
+COUNTRY_FOLDERS = {
+    "country_means": "the datasets by country fitted on the means over the Monte Carlo draws",
+    "country_draws": (
+        "the datasets by country fitted on every draw, with gamma fixed at the value "
+        "fitted on the means and the gamma fitted on the draws kept as gamma_fitted "
+        "in global_results.json"
+    ),
+}
+
+
+# The two runs of a release and the constraint preset of each. The record has
+# one archive for each: the main one, and a second one named after its run.
+RUNS = {"unconstrained": "none", "constrained": "bounds"}
+
+
+# Which code and which environment wrote the files of a release, by its version
+RELEASE_NOTES = {
+    "2.0.0": (
+        "The files of this release were written by the code at commit 1c9eea4 of "
+        "the repository, and the datasets by country on every draw by the code at "
+        "366f12a, with Python 3.11.12, pyfixest 0.50.1, duckdb 1.5.2, numpy 2.4.4 "
+        "and pandas 3.0.2. Version 2.0.0 of the package gives the same numbers. "
+        "rho is 0 in the regions whose outcome has no variation."
+    ),
+}
+
+
+def release_note(version: str) -> str:
+    """Return the note on the code and the environment that wrote a release, or an empty string."""
+    return RELEASE_NOTES.get(version, "")
+
+
+def archive_name(version: str, run: Optional[str] = None) -> str:
+    """Return the name of an archive, without .zip. The constrained run has its name in it."""
+    suffix = "-constrained" if run == "constrained" else ""
+    return f"flexdamage-parameters-v{version}{suffix}"
+
+
+def run_text(version: str, run: Optional[str]) -> str:
+    """Return the paragraph that says which run an archive holds, or an empty string."""
+    if run == "unconstrained":
+        return (
+            "This archive holds the main run of the release: every region is fitted by\n"
+            "least squares, without constraints. The same datasets fitted with the bound\n"
+            f"of release 1.3.1 on beta are in {archive_name(version, 'constrained')}.zip\n"
+            "of the same record."
+        )
+    if run == "constrained":
+        return (
+            "This archive holds the constrained run of the release: the regional fits\n"
+            "take the bound of release 1.3.1 on beta, listed in the metadata of each\n"
+            f"dataset. The main archive of the record, {archive_name(version)}.zip,\n"
+            "holds the same datasets fitted without constraints."
+        )
+    return ""
+
+
+def check_run(datasets: List[dict], run: str) -> None:
+    """Raise ValueError unless every dataset was fitted with the constraint preset of the run."""
+    preset = RUNS[run]
+    others = [
+        f"{d['csv_path'].name} ({d.get('constraint_preset')})"
+        for d in datasets if d.get("constraint_preset") != preset
+    ]
+    if others:
+        raise ValueError(
+            f"The {run} run takes datasets fitted with the preset {preset}: " + ", ".join(others)
+        )
+
+
+def check_same_datasets(main: List[dict], second: List[dict]) -> None:
+    """Raise ValueError unless the two runs hold the same datasets."""
+    apart = sorted({dataset_dir(d) for d in main} ^ {dataset_dir(d) for d in second})
+    if apart:
+        raise ValueError("The two runs do not hold the same datasets: " + ", ".join(apart))
+
+
+def country_folders_text(datasets: List[dict]) -> str:
+    """Return a sentence on each folder by country the datasets have, or an empty string."""
+    resolutions = {d["resolution"] for d in datasets}
+    return " ".join(
+        f"{folder}/ holds {text}."
+        for folder, text in COUNTRY_FOLDERS.items()
+        if folder in resolutions
+    )
 
 
 def get_api_url(sandbox: bool) -> str:
@@ -225,17 +320,14 @@ def collect_datasets(input_dir: Path) -> List[dict]:
         if subsector.endswith("_country_collapsed"):
             continue
 
-        # Resolution is encoded in the subsector suffix. We split it out so
-        # the zip lays out cleanly as <sector>/{ir,country,country_unconstrained}/<sub>/
-        if subsector.endswith("_country_unconstrained"):
-            resolution = "country_unconstrained"
-            sub_clean = subsector[: -len("_country_unconstrained")]
-        elif subsector.endswith("_country"):
-            resolution = "country"
-            sub_clean = subsector[: -len("_country")]
-        else:
-            resolution = "ir"
-            sub_clean = subsector
+        # Resolution is encoded in the subsector suffix, and for a dataset by
+        # country so is what it is fitted on. We split it out so the zip lays
+        # out cleanly as <sector>/{ir,country_means,country_draws}/<sub>/
+        resolution, sub_clean = "ir", subsector
+        for suffix in COUNTRY_SUFFIXES:
+            if subsector.endswith(suffix):
+                resolution, sub_clean = suffix[1:], subsector[: -len(suffix)]
+                break
 
         # Find associated files
         stem = csv_path.stem
@@ -341,6 +433,7 @@ def collect_datasets(input_dir: Path) -> List[dict]:
             "units": described.get("units"),
             "units_description": described.get("units_description"),
             "constraints": meta.get("estimation", {}).get("constraints"),
+            "constraint_preset": meta.get("estimation", {}).get("constraint_preset"),
             "has_quantile": has_quantile,
             "csv_path": csv_path,
             "global_path": global_path,
@@ -393,8 +486,11 @@ def reference_period(datasets: List[dict]) -> Tuple[int, int]:
     return datasets[0]["temperature_reference_period"]
 
 
-def generate_readme(version: str, datasets: List[dict]) -> str:
-    """Generate README.md content (pure ASCII only, no Unicode)."""
+def generate_readme(version: str, datasets: List[dict], run: Optional[str] = None) -> str:
+    """Generate README.md content (pure ASCII only, no Unicode).
+
+    With a run, the text says which of the two runs the archive holds.
+    """
     period_start, period_end = reference_period(datasets)
 
     # The layout and the columns are named as the datasets have them
@@ -426,6 +522,17 @@ def generate_readme(version: str, datasets: List[dict]) -> str:
     if any(d.get("has_quantile") for d in datasets):
         n_columns = 13
         quantile_text = " quantile is the probability of the\ngamma quantile of the row."
+    # The folders by country, where the datasets say what they are fitted on
+    country_text = country_folders_text(datasets)
+    if country_text:
+        country_text = "\n\n" + "\n".join(textwrap.wrap(country_text, 76))
+    run_paragraph = run_text(version, run)
+    if run_paragraph:
+        run_paragraph = "\n\n" + run_paragraph
+    # Which code and environment wrote the files, for the releases that say it
+    note = release_note(version)
+    if note:
+        run_paragraph += "\n\n" + "\n".join(textwrap.wrap(note, 76))
 
     return f"""# Flexible Damage Function Parameters for Climate Impact Assessment
 
@@ -443,13 +550,13 @@ adaptation. The damage function takes the form:
 where T is global mean temperature anomaly relative to the {period_start} to {period_end} climatology (degrees C),
 Y is GDP per capita, and gamma is the income elasticity. Parameters are
 provided at impact region and country resolution with 19 gamma quantiles
-per region for uncertainty propagation.
+per region for uncertainty propagation.{run_paragraph}
 
 ## File Organization
 
 The archive contains sector-specific subdirectories organized by {organized}:
 
-    flexdamage-parameters-v{version}/
+    {archive_name(version, run)}/
     |-- README.md
     |-- manifest.json
     |-- shapefiles/
@@ -457,7 +564,7 @@ The archive contains sector-specific subdirectories organized by {organized}:
     |   |-- impact_regions.shx
     |   |-- impact_regions.dbf
     |   |-- impact_regions.prj
-{tree}
+{tree}{country_text}
 
 ## Shapefile
 
@@ -659,13 +766,18 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
             "Layers: " + ", ".join(f"`{name}/`" for name in layers) + ". "
             "Resolutions: " + ", ".join(f"`{name}/`" for name in resolutions) + "."
         )
+        country_text = country_folders_text(sector_datasets)
+        if country_text:
+            available += " " + country_text
         layout = f"""  <layer>/<resolution>/<subsector>/
     regional_parameters.csv   # {n_columns} columns, 19 rows per region
     global_results.json       # gamma + SE + 19 quantiles + R^2
     metadata.json             # run config + summary statistics"""
-        # A country dataset for the usage example, the first by name
-        by_name = sorted(sector_datasets, key=lambda d: d["subsector"])
-        example = next((d for d in by_name if d["resolution"] == "country"), by_name[0])
+        # A country dataset for the usage example, the first by name, on means if there is one
+        by_name = sorted(
+            sector_datasets, key=lambda d: (d["resolution"] != "country_means", d["subsector"])
+        )
+        example = next((d for d in by_name if d["resolution"].startswith("country")), by_name[0])
         ex_path = dataset_dir(example).split("/", 1)[1]
 
     return f"""# {sector.title()}: flexible damage function parameters
@@ -734,8 +846,10 @@ print(f"D = {{D:.4g}}")
 """
 
 
-def generate_manifest(version: str, datasets: List[dict], zip_contents: List[dict]) -> dict:
-    """Generate manifest.json."""
+def generate_manifest(
+    version: str, datasets: List[dict], zip_contents: List[dict], run: Optional[str] = None
+) -> dict:
+    """Generate manifest.json. With a run, the manifest names it."""
 
     manifest = {
         "version": version,
@@ -751,6 +865,9 @@ def generate_manifest(version: str, datasets: List[dict], zip_contents: List[dic
             "sectors": list(set(d["sector"] for d in datasets)),
         },
     }
+    if run:
+        manifest["run"] = run
+        manifest["constraint_preset"] = RUNS[run]
 
     # Add dataset summaries
     for d in sorted(datasets, key=lambda x: (x["sector"], x["subsector"])):
@@ -788,15 +905,15 @@ def build_zip(
     version: str,
     output_dir: Path,
     datasets: List[dict],
+    run: Optional[str] = None,
 ) -> Tuple[Path, List[dict], str]:
     """
-    Build the structured ZIP file.
+    Build the structured ZIP file. With a run, its texts and its manifest name it.
 
     Returns (zip_path, zip_contents, manifest_json).
     """
-    zip_name = f"flexdamage-parameters-v{version}.zip"
-    zip_path = output_dir / zip_name
-    base_dir = f"flexdamage-parameters-v{version}"
+    base_dir = archive_name(version, run)
+    zip_path = output_dir / f"{base_dir}.zip"
 
     zip_contents = []
 
@@ -870,7 +987,7 @@ def build_zip(
                 })
 
         # Add top-level README to ZIP
-        top_readme = generate_readme(version, datasets)
+        top_readme = generate_readme(version, datasets, run)
         top_readme_path = f"{base_dir}/README.md"
         zf.writestr(top_readme_path, top_readme)
         zip_contents.append({
@@ -921,7 +1038,7 @@ def build_zip(
             logger.warning(f"Shapefile not found: {IR_SHAPEFILE}")
 
         # Generate and add manifest.json inside zip
-        manifest = generate_manifest(version, datasets, zip_contents)
+        manifest = generate_manifest(version, datasets, zip_contents, run)
         manifest_json = json.dumps(manifest, indent=2)
         manifest_path = f"{base_dir}/manifest.json"
         zf.writestr(manifest_path, manifest_json)
@@ -947,8 +1064,51 @@ def zip_is_fresh(zip_path: Path, datasets: List[dict]) -> bool:
     return not any(p.stat().st_mtime > zip_mtime for p in inputs)
 
 
-def build_zenodo_metadata(version: str, readme_content: str, datasets: List[dict]) -> dict:
-    """Build Zenodo deposit metadata."""
+def ready_archive(
+    input_dir: Path,
+    version: str,
+    output_dir: Path,
+    datasets: List[dict],
+    run: Optional[str] = None,
+    rebuild: bool = False,
+) -> Tuple[Path, List[dict], str]:
+    """
+    Return the archive of a run, built now unless a ZIP newer than every input is there.
+
+    Returns (zip_path, zip_contents, manifest_json).
+    """
+    name = archive_name(version, run)
+    expected_zip = output_dir / f"{name}.zip"
+    if not rebuild and zip_is_fresh(expected_zip, datasets):
+        size = format_size(expected_zip.stat().st_size)
+        logger.info(f"Reusing existing ZIP: {expected_zip} ({size})")
+        # The contents and the manifest are read back from the existing zip
+        zip_contents = []
+        with zipfile.ZipFile(expected_zip, "r") as zf:
+            for entry in zf.namelist():
+                info = zf.getinfo(entry)
+                if not info.is_dir():
+                    zip_contents.append({
+                        "archive_path": entry,
+                        "size": info.file_size,
+                        "sha256": None,  # not computed again, the draft upload does not need it
+                        "sector": None,
+                        "subsector": None,
+                        "filetype": None,
+                    })
+            manifest_json = zf.read(f"{name}/manifest.json").decode()
+        return expected_zip, zip_contents, manifest_json
+
+    logger.info("Building ZIP file...")
+    zip_path, zip_contents, manifest_json = build_zip(input_dir, version, output_dir, datasets, run)
+    logger.info(f"Created {zip_path} ({format_size(zip_path.stat().st_size)})")
+    return zip_path, zip_contents, manifest_json
+
+
+def build_zenodo_metadata(
+    version: str, readme_content: str, datasets: List[dict], two_runs: bool = False
+) -> dict:
+    """Build Zenodo deposit metadata. With two runs, the description names both archives."""
     period_start, period_end = reference_period(datasets)
 
     description = (
@@ -962,6 +1122,12 @@ def build_zenodo_metadata(version: str, readme_content: str, datasets: List[dict
         "are provided at impact region and country resolution with 19 gamma "
         "quantiles per region for uncertainty propagation."
     )
+    if two_runs:
+        description += (
+            " The record has two archives of the same datasets: the main one, with "
+            "every region fitted without constraints, and a second one, named "
+            "constrained, with the bound of release 1.3.1 on beta."
+        )
 
     return {
         "title": "Flexible Damage Function Parameters for Climate Impact Assessment",
@@ -983,7 +1149,7 @@ def build_zenodo_metadata(version: str, readme_content: str, datasets: List[dict
             "econometrics",
         ],
         "related_identifiers": [],
-        "notes": "",
+        "notes": release_note(version),
     }
 
 
@@ -1141,6 +1307,10 @@ Examples:
                         help="Version string (e.g., 1.0.0-alpha)")
     parser.add_argument("--input-dir", type=str, default="./parameters",
                         help="Directory containing parameter files")
+    parser.add_argument("--constrained-dir", type=str,
+                        help="Directory of the same datasets fitted with the preset bounds. "
+                             "The record then has two archives: the main one from --input-dir, "
+                             "fitted without constraints, and a second one named constrained")
     parser.add_argument("--output-dir", type=str, default=".",
                         help="Directory to write ZIP file")
     parser.add_argument("--verbose", "-v", action="store_true",
@@ -1229,43 +1399,40 @@ Examples:
 
     logger.info(f"Found {len(datasets)} datasets")
 
+    # With a second folder the record has two archives: the main one, the
+    # unconstrained run, and the same datasets fitted with the preset bounds
+    run = None
+    second = None
+    if args.constrained_dir:
+        constrained_dir = Path(args.constrained_dir)
+        if not constrained_dir.is_dir():
+            logger.error(f"Input directory not found: {constrained_dir}")
+            sys.exit(1)
+        run = "unconstrained"
+        try:
+            second = collect_datasets(constrained_dir)
+            check_run(datasets, "unconstrained")
+            check_run(second, "constrained")
+            check_same_datasets(datasets, second)
+        except ValueError as e:
+            logger.error(str(e))
+            sys.exit(1)
+
     # Generate README
-    readme_content = generate_readme(args.version, datasets)
+    readme_content = generate_readme(args.version, datasets, run)
 
     # Build ZIP. Skip if a fresh one already exists (saves ~2 min on re-runs).
     # "Fresh" means the zip exists AND is newer than every input file.
-    expected_zip = output_dir / f"flexdamage-parameters-v{args.version}.zip"
-    skip_build = False
-    if expected_zip.exists() and not args.build:
-        if zip_is_fresh(expected_zip, datasets):
-            skip_build = True
-            zip_path = expected_zip
-            zip_size = zip_path.stat().st_size
-            logger.info(f"Reusing existing ZIP: {zip_path} ({format_size(zip_size)})")
-            # We still need zip_contents and manifest_json for Zenodo upload.
-            # Rebuild the manifest by reading from the existing zip.
-            zip_contents = []
-            with zipfile.ZipFile(zip_path, "r") as zf:
-                for name in zf.namelist():
-                    info = zf.getinfo(name)
-                    if not info.is_dir():
-                        zip_contents.append({
-                            "archive_path": name,
-                            "size": info.file_size,
-                            "sha256": None,  # not recomputing; draft upload doesn't need it
-                            "sector": None,
-                            "subsector": None,
-                            "filetype": None,
-                        })
-                manifest_json = zf.read(f"flexdamage-parameters-v{args.version}/manifest.json").decode()
-
-    if not skip_build:
-        logger.info("Building ZIP file...")
-        zip_path, zip_contents, manifest_json = build_zip(
-            input_dir, args.version, output_dir, datasets
+    zip_path, zip_contents, manifest_json = ready_archive(
+        input_dir, args.version, output_dir, datasets, run, rebuild=args.build
+    )
+    zip_size = zip_path.stat().st_size
+    archives = [zip_path]
+    if second is not None:
+        second_zip, _, _ = ready_archive(
+            constrained_dir, args.version, output_dir, second, "constrained", rebuild=args.build
         )
-        zip_size = zip_path.stat().st_size
-        logger.info(f"Created {zip_path} ({format_size(zip_size)})")
+        archives.append(second_zip)
 
     # Build only
     if args.build:
@@ -1279,7 +1446,8 @@ Examples:
         print("\n" + "=" * 70)
         print("Build Complete")
         print("=" * 70)
-        print(f"  ZIP: {zip_path} ({format_size(zip_size)})")
+        for archive in archives:
+            print(f"  ZIP: {archive} ({format_size(archive.stat().st_size)})")
         print(f"  README: {readme_path}")
         print(f"  Manifest: {manifest_path}")
         print(f"  Datasets: {len(datasets)}")
@@ -1309,7 +1477,8 @@ Examples:
         print(f"  {'-'*50} {'-'*12}")
         print(f"  {'README.md':<50} {'~15 KB':>12}")
         print(f"  {'manifest.json':<50} {'~5 KB':>12}")
-        print(f"  {f'flexdamage-parameters-v{args.version}.zip':<50} {format_size(zip_size):>12}")
+        for archive in archives:
+            print(f"  {archive.name:<50} {format_size(archive.stat().st_size):>12}")
         print(f"  {'-'*50} {'-'*12}")
 
         # ZIP contents
@@ -1334,7 +1503,9 @@ Examples:
         api_url = get_api_url(args.sandbox)
         token = get_token(args.sandbox)
 
-        zenodo_metadata = build_zenodo_metadata(args.version, readme_content, datasets)
+        zenodo_metadata = build_zenodo_metadata(
+            args.version, readme_content, datasets, two_runs=second is not None
+        )
 
         if args.new_version_of:
             logger.info(f"Creating NEW VERSION of existing record {args.new_version_of}...")
@@ -1360,9 +1531,10 @@ Examples:
         logger.info("Uploading manifest.json...")
         upload_file_to_bucket(token, bucket_url, "manifest.json", manifest_json.encode())
 
-        # Upload ZIP
-        logger.info(f"Uploading {zip_path.name} ({format_size(zip_size)})...")
-        upload_file_from_path(token, bucket_url, zip_path, zip_path.name)
+        # Upload ZIP, and the ZIP of the constrained run when there is one
+        for archive in archives:
+            logger.info(f"Uploading {archive.name} ({format_size(archive.stat().st_size)})...")
+            upload_file_from_path(token, bucket_url, archive, archive.name)
 
         # Save state
         state = load_state()
