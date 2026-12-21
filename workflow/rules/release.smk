@@ -167,7 +167,8 @@ rule record:
         place=PLACE,
         repository=REPOSITORY,
         configs=CONFIGS,
-        config=json.dumps(config, default=str),
+        # through a function: a text is searched for wildcards, and a store of the config holds {name}
+        config=lambda wildcards: json.dumps(config, default=str),
         tools=json.dumps(TOOLS),
     shell:
         script("record.py")

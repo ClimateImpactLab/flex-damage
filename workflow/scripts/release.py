@@ -24,6 +24,25 @@ ENDINGS = (
 
 KEY = "{sector}/{layer}/{resolution}_{sample}/{subsector}"
 
+# The files of a draws folder, the input of a config with data.format draws, as
+# the builder of the library names them (flexdamage.build.draws.DRAWS_FILES)
+DRAWS_FILES = (
+    "leaves.parquet",
+    "temperature.parquet",
+    "economics.parquet",
+    "regions.parquet",
+    "draws.json",
+)
+# The table of prices of a draws folder whose layer is valued at prices
+PRICES_FILE = "prices.parquet"
+# What the builder of a draws folder reads, in the config of a release: the
+# four paths every folder needs, and what only some sectors or layers take
+BUILD_PATHS = ("store", "climate", "econ", "weights")
+BUILD_OPTIONS = ("prices", "years", "absent_as_zero")
+LAYERS = ("physical", "valued")
+# The ending of the name of a draws folder: the rest is {name} in a store
+FOLDER_ENDING = "_ir_draws"
+
 
 def split_subsector(subsector, resolution=None):
     """Return the subsector without its ending, the resolution and the sample."""
@@ -60,8 +79,9 @@ def read_datasets(configs_dir):
     Return the datasets of the configs under a folder, sorted by key.
 
     A dataset is a config that sets sector.layer. Each is a dict with its
-    published name, its six wildcards less the run, the path of its config
-    and its input, as the config names it under the inputs folder.
+    published name, its six wildcards less the run, the path of its config,
+    its input, as the config names it under the inputs folder, and whether
+    that input is a draws folder and not a table.
     """
     configs_dir = Path(configs_dir)
     datasets, seen = [], {}
@@ -91,24 +111,90 @@ def read_datasets(configs_dir):
             "sample": sample,
             "config": str(path),
             "source": source,
+            "folder": config["data"].get("format") == "draws",
         }
+        dataset["format"] = "folder" if dataset["folder"] else "table"
         dataset["key"] = KEY.format(**dataset)
         datasets.append(dataset)
     return sorted(datasets, key=lambda d: d["key"])
 
 
-def select(datasets, sectors=None, subsectors=None, samples=None, resolutions=None):
+def select(datasets, sectors=None, subsectors=None, samples=None, resolutions=None, formats=None):
     """Return the datasets with the values asked of each field, every value when none is asked."""
     asked = {
         "sector": as_list(sectors),
         "subsector": as_list(subsectors),
         "sample": as_list(samples),
         "resolution": as_list(resolutions),
+        "format": as_list(formats),
     }
     return [
         d for d in datasets
         if all(not values or d[field] in values for field, values in asked.items())
     ]
+
+
+def build_values(build, sector, layer):
+    """
+    Return what the config of a release gives to build a draws folder of a
+    sector and a layer.
+
+    A value is read from build.<sector>.<layer>, then from build.<sector>,
+    then from build itself, where the values shared by the sectors are.
+    Raise ValueError for a key that is neither a value nor a layer.
+    """
+    build = build or {}
+    known = BUILD_PATHS + BUILD_OPTIONS
+    of_sector = build.get(sector) or {}
+    of_layer = of_sector.get(layer) or {}
+    for where, given, more in (
+        (f"build.{sector}", of_sector, LAYERS),
+        (f"build.{sector}.{layer}", of_layer, ()),
+    ):
+        unknown = sorted(set(given) - set(known) - set(more))
+        if unknown:
+            raise ValueError(f"{where} has {', '.join(unknown)}: not among {', '.join(known)}")
+    found = {}
+    for given in (build, of_sector, of_layer):
+        found.update({key: given[key] for key in known if given.get(key) not in (None, "")})
+    return found
+
+
+def draws_folders(datasets, build, climate=None):
+    """
+    Return the draws folders the datasets read, each with what its builder is
+    given: the sector, the layer, and the paths and options the config of the
+    release holds for them (build_values).
+
+    climate is the temperature file the user gives, shared by the sectors
+    unless build holds another. {name} in a store is the name of the folder
+    without its ending, so the sector with one store a crop gives one path.
+
+    Raise ValueError when the datasets of a folder are of two sectors or
+    layers, or when the config lacks a path for the folder.
+    """
+    build = dict(build or {})
+    if climate and not build.get("climate"):
+        build["climate"] = climate
+    folders = {}
+    for source in sorted({d["source"] for d in datasets if d.get("folder")}):
+        readers = [d for d in datasets if d["source"] == source]
+        kinds = sorted({(d["sector"], d["layer"]) for d in readers})
+        if len(kinds) != 1:
+            raise ValueError(f"the datasets that read {source} are of more than one sector or layer")
+        sector, layer = kinds[0]
+        given = build_values(build, sector, layer)
+        missing = [key for key in BUILD_PATHS if not given.get(key)]
+        if missing:
+            how = ". The temperature file is given with climate=FILE" if "climate" in missing else ""
+            raise ValueError(
+                f"the config gives no {', '.join(missing)} to build {source}: build.{sector}{how}"
+            )
+        name = Path(source).name
+        name = name[: -len(FOLDER_ENDING)] if name.endswith(FOLDER_ENDING) else name
+        given["store"] = str(given["store"]).replace("{name}", name)
+        folders[source] = {"sector": sector, "layer": layer, **given}
+    return folders
 
 
 def twin(dataset, datasets):

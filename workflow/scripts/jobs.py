@@ -9,7 +9,8 @@ of the largest node says "no room to grow". Nothing is submitted.
 
 Usage: jobs.py --configs DIR --resources FILE --work DIR --runs RUN [RUN ...]
                --out FILE [--sectors S ...] [--subsectors S ...]
-               [--samples S ...] [--resolutions R ...] [--compare]
+               [--samples S ...] [--resolutions R ...] [--formats F ...]
+               [--compare]
 Exit: 0 printed, 1 a job that no partition holds.
 """
 
@@ -28,6 +29,8 @@ FIELDS = ["rule", "dataset", "run", "cpus", "mem_gb", "hours", "partition", "ret
 def rows_of(datasets, resources, runs, work, compare):
     """Return the lines of the table, in the order the jobs depend on each other."""
     rows = []
+    for source in sorted({d["source"] for d in datasets if d["folder"]}):
+        rows.append({**release.job_row(resources, "build_draws"), "dataset": source})
     for source in sorted({d["source"] for d in datasets}):
         rows.append({**release.job_row(resources, "hash_input"), "dataset": source})
     rows.append(release.job_row(resources, "manifest"))
@@ -54,12 +57,14 @@ def main():
     parser.add_argument("--subsectors", nargs="*", default=[], help="Subsectors asked, all when none")
     parser.add_argument("--samples", nargs="*", default=[], help="Samples asked, means or draws, both when none")
     parser.add_argument("--resolutions", nargs="*", default=[], help="Resolutions asked, ir or country")
+    parser.add_argument("--formats", nargs="*", default=[], help="Inputs asked, table or folder")
     parser.add_argument("--compare", action="store_true", help="The release is compared with an earlier one")
     args = parser.parse_args()
 
     resources = yaml.safe_load(Path(args.resources).read_text())
     datasets = release.select(
-        release.read_datasets(args.configs), args.sectors, args.subsectors, args.samples, args.resolutions
+        release.read_datasets(args.configs), args.sectors, args.subsectors, args.samples, args.resolutions,
+        args.formats,
     )
     try:
         rows = rows_of(datasets, resources, args.runs, args.work, args.compare)

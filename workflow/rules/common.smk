@@ -37,7 +37,10 @@ RECORD = PLACE / "record"
 
 ALL_DATASETS = release.read_datasets(CONFIGS)
 release.check_twins(ALL_DATASETS)
-SELECTION = {key: release.as_list(config.get(key)) for key in ("sectors", "subsectors", "samples", "resolutions")}
+SELECTION = {
+    key: release.as_list(config.get(key))
+    for key in ("sectors", "subsectors", "samples", "resolutions", "formats")
+}
 DATASETS = release.select(ALL_DATASETS, **SELECTION)
 if not DATASETS:
     raise ValueError("no dataset of the configs is in the selection asked")

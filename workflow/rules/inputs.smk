@@ -3,10 +3,19 @@
 #
 # A table fitted on every draw is not kept: it is temp(), so it stays until the fits that read it
 # and its entry are done, and after a failure.
+#
+# A draws folder, the input of the fits by impact region on every draw, is built from the
+# projection store of its sector. It is kept: it lists the leaves and does not hold their rows.
+# A layer valued at prices also writes its prices there, which the entry of the folder lists.
 
 SOURCES_KEPT = sorted({d["source"] for d in DATASETS if d["sample"] == "means"})
-SOURCES_DRAWS = sorted({d["source"] for d in DATASETS if d["sample"] == "draws"})
+SOURCES_DRAWS = sorted({d["source"] for d in DATASETS if d["sample"] == "draws" and not d["folder"]})
 SOURCES = SOURCES_KEPT + SOURCES_DRAWS
+FOLDERS = release.draws_folders(DATASETS, config.get("build"), config.get("climate"))
+# The sha256 the temperature file of a draws folder must have, when the config gives one
+CLIMATE_SHA256 = (
+    "--climate-sha256 " + shlex.quote(str(config["climate_sha256"])) if config.get("climate_sha256") else ""
+)
 REFERENCE = config.get("inputs", {}).get("reference")
 MADE_UP = release.as_flag(config.get("inputs", {}).get("made_up"))
 if not MADE_UP and not REFERENCE:
@@ -14,7 +23,15 @@ if not MADE_UP and not REFERENCE:
 
 MANIFEST = f"{INPUTS}/MANIFEST.json"
 TABLE = f"{INPUTS}/{{path}}"
+FOLDER = [f"{INPUTS}/{{path}}/{name}" for name in release.DRAWS_FILES]
 ENTRY = f"{INPUTS}/.entries/{{path}}.json"
+
+
+def input_of(dataset):
+    """Return the files a fit of a dataset reads: its table, or the files of its draws folder."""
+    if dataset["folder"]:
+        return [name.format(path=dataset["source"]) for name in FOLDER]
+    return [TABLE.format(path=dataset["source"])]
 
 
 def among(paths):
@@ -117,6 +134,79 @@ else:
         link_draws,
 
 
+rule build_draws:
+    output:
+        FOLDER,
+    wildcard_constraints:
+        path=among(FOLDERS),
+    log:
+        f"{LOGS}/build_draws/{{path}}.log",
+    benchmark:
+        f"{BENCHMARKS}/build_draws/{{path}}.tsv"
+    threads: cpus("build_draws")
+    resources:
+        mem_mb=ask("build_draws", "mem_mb"),
+        runtime=ask("build_draws", "runtime"),
+        slurm_partition=ask("build_draws", "partition"),
+        qos=ask("build_draws", "partition"),
+        tries=lambda wildcards, attempt: attempt,
+    params:
+        sector=lambda wildcards: FOLDERS[wildcards.path]["sector"],
+        layer=lambda wildcards: FOLDERS[wildcards.path]["layer"],
+        store=lambda wildcards: FOLDERS[wildcards.path]["store"],
+        climate=lambda wildcards: FOLDERS[wildcards.path]["climate"],
+        econ=lambda wildcards: FOLDERS[wildcards.path]["econ"],
+        weights=lambda wildcards: FOLDERS[wildcards.path]["weights"],
+        out=lambda wildcards: f"{INPUTS}/{wildcards.path}",
+        years=lambda wildcards: (
+            "--years {} {}".format(*release.as_list(FOLDERS[wildcards.path]["years"]))
+            if FOLDERS[wildcards.path].get("years")
+            else ""
+        ),
+        absent=lambda wildcards: (
+            "--absent-as-zero" if release.as_flag(FOLDERS[wildcards.path].get("absent_as_zero")) else ""
+        ),
+        prices=lambda wildcards: (
+            "--prices " + shlex.quote(str(FOLDERS[wildcards.path]["prices"]))
+            if FOLDERS[wildcards.path].get("prices")
+            else ""
+        ),
+        sha256=CLIMATE_SHA256,
+    shell:
+        script("build_draws.py")
+        + "--sector {params.sector} --layer {params.layer} --store {params.store:q} "
+        "--climate {params.climate:q} --econ {params.econ:q} --weights {params.weights:q} "
+        "--out {params.out:q} --cpus {threads} {params.years} {params.absent} {params.prices} {params.sha256}"
+
+
+rule hash_draws:
+    input:
+        FOLDER,
+    output:
+        ENTRY,
+    wildcard_constraints:
+        path=among(FOLDERS),
+    log:
+        f"{LOGS}/hash_input/{{path}}.log",
+    benchmark:
+        f"{BENCHMARKS}/hash_input/{{path}}.tsv"
+    threads: cpus("hash_input")
+    resources:
+        mem_mb=ask("hash_input", "mem_mb"),
+        runtime=ask("hash_input", "runtime"),
+        slurm_partition=ask("hash_input", "partition"),
+        qos=ask("hash_input", "partition"),
+        tries=lambda wildcards, attempt: attempt,
+    params:
+        configs=CONFIGS,
+        folder=lambda wildcards: f"{INPUTS}/{wildcards.path}",
+        sha256=CLIMATE_SHA256,
+    shell:
+        script("hash_input.py")
+        + "--folder {params.folder:q} --path {wildcards.path:q} --configs {params.configs:q} --out {output:q} "
+        "{params.sha256}"
+
+
 rule hash_input:
     input:
         table=TABLE,
@@ -149,7 +239,7 @@ rule hash_input:
 
 rule manifest:
     input:
-        expand(ENTRY, path=SOURCES),
+        expand(ENTRY, path=SOURCES + list(FOLDERS)),
     output:
         MANIFEST,
     log:

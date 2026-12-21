@@ -19,11 +19,13 @@ runs:
   constrained: bounds
 
 # The datasets of the release. Empty: every value of the configs.
-# samples is means or draws, resolutions is ir or country
+# samples is means or draws, resolutions is ir or country, formats is table
+# or folder: a dataset by impact region on every draw reads a draws folder
 sectors: []
 subsectors: []
 samples: []
 resolutions: []
+formats: []
 
 # The Python that runs the fits and every other command of a rule: the one of
 # the release environment, so the results do not depend on what Snakemake and
@@ -34,6 +36,40 @@ python:
 # must be the one of its MANIFEST.json
 inputs:
   reference: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs
+
+# The temperature file the draws folders are built from, with the anomaly of
+# each climate model and year, and its sha256. A folder is not built from a
+# file with another sha256, and one built from such a file stops the release.
+# A copy of the file elsewhere is given with climate=/path/to/file
+climate: /project/cil/gcp/flex_damage_funcs/inputs/gcm_temp_gmst_year_preind1986-2005.csv
+climate_sha256: fcff41ec714102c1de0673457b2775cbf8aedd1064cccd1796a9fb38a0e065ed
+
+# What else a draws folder is built from: the income store and the folder of
+# the weights of the climate models, shared by the sectors, and the
+# projection store of each sector. A value under a sector, or under a layer
+# of a sector, replaces the shared one, and so does a climate given here.
+# {name} in a store is the name of the draws folder without _ir_draws: the
+# crop, for the sector with a store a crop. prices is the file of the fuel
+# prices of a layer valued at prices. years (first and last) and
+# absent_as_zero are passed to the builder when given
+build:
+  econ: /project/cil/gcp/integration_replication/inputs/econ/raw/integration-econ-bc39.zarr
+  weights: /project/cil/gcp/climate/BCSD/SMME/SMME-weights
+  labor:
+    store: /project/cil/gcp/outputs/labor/impacts-woodwork/montecarlo/uninteracted_main_model_27_37_39
+  mortality:
+    physical:
+      store: /project/cil/battuta-shares-S3-archive/gcp/outputs/mortality/impacts-darwin/montecarlo
+    valued:
+      store: /project/cil/gcp/outputs/mortality/impacts-darwin-montecarlo-damages/new_format
+  agriculture:
+    store: /project/cil/gcp/outputs/agriculture/impacts-mealy/montecarlo/{name}-2025_1pct_winsorization/montecarlo
+  agriculture_value:
+    store: /project/cil/gcp/outputs/agriculture/agval/main_spec/montecarlo
+  energy:
+    store: /project/cil/gcp/outputs/energy_pixel_interaction/impacts-blueghost/median
+    valued:
+      prices: /project/cil/gcp/social/baselines/energy/IEA_Price_FIN_Clean_gr014_GLOBAL_COMPILE.dta
 
 # The parameters of the earlier release the new ones are set beside. The
 # largest difference of every quantity is always written. The tolerances say

@@ -47,7 +47,7 @@ localrules:
 rule fit:
     input:
         variant=VARIANT,
-        table=lambda wildcards: TABLE.format(path=dataset_of(wildcards)["source"]),
+        table=lambda wildcards: input_of(dataset_of(wildcards)),
         entry=lambda wildcards: ENTRY.format(path=dataset_of(wildcards)["source"]),
     output:
         FIT,
