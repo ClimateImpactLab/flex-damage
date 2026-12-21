@@ -250,6 +250,13 @@ COSTS_UNLABELLED = ("batch0", "rcp85", "CCSM4", "low", "SSP3")
 CROP_FILES = ["corn-160221.nc4", "corn-160221-histclim.nc4"]
 CROP_LACKS_FILE = ("batch1", "rcp85", "inmcm4", "low", "SSP3")
 CROP_ENDS_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
+AGVAL_FILE = "disaggregated_damages.nc4"
+AGVAL_DIMS = ("gcm", "model", "rcp", "ssp", "batch", "variable", "region", "year",
+              "demand_topcode", "Es_Ed")
+AGVAL_GROUPS = ["G1", "G1", "G2", "G2", "G2", "G3"]
+AGVAL_LACKS_FILE = ("batch1", "rcp85", "inmcm4", "low", "SSP3")
+AGVAL_ENDS_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
+AGVAL_OTHER_LAYOUT = ("batch0", "rcp45", "inmcm4", "low", "SSP2")
 VALUED_DIMS = ("gcm", "batch", "ssp", "rcp", "model", "year", "region", "scaling", "valuation")
 VALUED_VARIABLES = ["monetized_deaths", "monetized_histclim_deaths", "monetized_costs"]
 
@@ -460,6 +467,12 @@ def crop_store(projection_store) -> dict:
             years = range(2008, 2020) if ends_early else range(2008, 2022)
             write_leaf_file(folder / name, ["rebased"], years, STORE_REGIONS, rng, scale=0.1)
 
+    climate_models_of_agriculture(projection_store, rng)
+    return {**projection_store, "store": store, "leaves": leaves}
+
+
+def climate_models_of_agriculture(projection_store, rng):
+    """Give CanESM2 a temperature series under rcp85, and list it and ACCESS1-0 in its table."""
     climate = pd.read_csv(projection_store["climate"])
     rows = [
         {"year": year, "anomaly": 0.6 + 0.04 * (year - 1999) + 0.01 * rng.normal(),
@@ -472,4 +485,71 @@ def crop_store(projection_store) -> dict:
     table = projection_store["weights"] / "rcp85_2090_SMME_edited_for_April_2016.tsv"
     listed = table.read_bytes().replace(b"0.1\tpattern28_89.000*\t0.1\r", b"")
     table.write_bytes(listed + b"0.2\taccess1-0\t0.03\r0.3\tcanesm2\t0.03\r")
+
+
+def write_valuation_file(path, years, regions, groups, rng, two=()):
+    """
+    Write a file laid out like one of the valuation: a total by region and year in 64 bits.
+
+    The dimensions named in two hold two values in place of one.
+    """
+    import netCDF4
+
+    with netCDF4.Dataset(path, "w") as ds:
+        ds.commit = "made_up"
+        dims = AGVAL_DIMS
+        for name in dims:
+            size = {"region": len(regions), "year": len(years)}.get(name, 2 if name in two else 1)
+            ds.createDimension(name, size)
+            if name == "year":
+                ds.createVariable(name, "i8", (name,))[:] = list(years)
+            else:
+                labels = ds.createVariable(name, str, (name,))
+                names = regions if name == "region" else [f"{name}_{k}" for k in range(size)]
+                for k, label in enumerate(names):
+                    labels[k] = label
+        of_region = ds.createVariable("trading_group", str, ("region",))
+        for k, group in enumerate(groups):
+            of_region[k] = group
+        variable = ds.createVariable("wc_no_reallocation", "f8", dims, fill_value=np.nan)
+        shape = tuple(len(ds.dimensions[name]) for name in dims)
+        values = rng.normal(-1e7, 3e7, shape)
+        # The last region has no value, and one cell of the first is missing
+        values[tuple(-1 if name == "region" else slice(None) for name in dims)] = np.nan
+        values[tuple(1 if name == "year" else 0 for name in dims)] = np.nan
+        variable[:] = values
+
+
+@pytest.fixture
+def valuation_store(projection_store) -> dict:
+    """
+    The valuation tree of agriculture beside the temperature file, income store and weights tables.
+
+    72 leaves of one file: the climate models of the crop tree, and SSP4 beside SSP2 and
+    SSP3. One leaf lacks its file, one has a file that ends in 2019, and one holds two
+    values on a dimension that is neither the region nor the year.
+    """
+    rng = np.random.default_rng(41)
+    store = projection_store["store"].parent / "agval" / "main_spec" / "montecarlo"
+    models = {
+        "rcp45": ("CCSM4", "inmcm4", "surrogate_GFDL-CM3_89"),
+        "rcp85": ("CCSM4", "inmcm4", "CanESM2"),
+    }
+    leaves = [
+        (batch, rcp, gcm, iam, ssp)
+        for batch in ("batch0", "batch1")
+        for rcp in ("rcp45", "rcp85")
+        for gcm in models[rcp]
+        for iam in ("high", "low")
+        for ssp in ("SSP2", "SSP3", "SSP4")
+    ]
+    for leaf in leaves:
+        folder = store.joinpath(*leaf)
+        folder.mkdir(parents=True)
+        if leaf == AGVAL_LACKS_FILE:
+            continue
+        years = range(2000, 2020) if leaf == AGVAL_ENDS_EARLY else range(2000, 2022)
+        two = ("variable",) if leaf == AGVAL_OTHER_LAYOUT else ()
+        write_valuation_file(folder / AGVAL_FILE, years, STORE_REGIONS, AGVAL_GROUPS, rng, two)
+    climate_models_of_agriculture(projection_store, rng)
     return {**projection_store, "store": store, "leaves": leaves}

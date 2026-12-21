@@ -22,7 +22,8 @@ leaves to read and holds what else a row needs:
     economics.parquet    ssp, iam, year, region, gdppc and pop, on the regions
                          of the leaves
     regions.parquet      the regions in the order of the arrays of a leaf, with
-                         their country
+                         their country and what else the leaves say of a region
+                         (the trading group of agriculture valued)
     draws.json           the entry of the folder: sector, layer, outcomes, units,
                          years, counts, and the sources with their sha256
 
@@ -125,7 +126,8 @@ def _of_sector(module, name: str, *args):
 
     A sector module may define list_leaves(store, layer), leaf_regions(leaf, layer) and
     leaf_files(leaf, layer). Each returns None for a layer whose leaves are folders. It
-    may also define store_files(store, layer), for files named after the store.
+    may also define store_files(store, layer), for files named after the store, and
+    region_columns(leaf, layer), for what the leaves say of a region beside its label.
     """
     function = getattr(module, name, None)
     return function(*args) if function else None
@@ -296,6 +298,9 @@ def build_ir_draws(
         "region": regions,
         "country": [country_of(region) for region in regions],
     })
+    more = _of_sector(module, "region_columns", used["leaf"].iloc[0], layer) or {}
+    for name, values in more.items():
+        region_table[name] = values
 
     # Income and population of each scenario and growth model of the leaves, on those regions
     schema = pa.schema([("ssp", pa.string()), ("iam", pa.string()), ("year", pa.int32()),
@@ -464,8 +469,10 @@ class DrawsTask:
         text = pa.dictionary(pa.int32(), pa.string())
         number = pa.dictionary(pa.int32(), pa.float64())
         region = pa.DictionaryArray.from_arrays(tiled, pa.array(labels))
-        country = pa.DictionaryArray.from_arrays(
-            tiled, pa.array(regions["country"].to_numpy(dtype=str))
+        # What the cluster is of a region: its country, or another column of the regions
+        of_region = self.cluster if self.cluster in regions.columns else "country"
+        area = pa.DictionaryArray.from_arrays(
+            tiled, pa.array(regions[of_region].to_numpy(dtype=str))
         )
         year = pa.array(np.repeat(np.asarray(years, dtype="int32"), n))
         temperature_column = pa.array(np.repeat(by_year, n))
@@ -476,7 +483,7 @@ class DrawsTask:
         # store holds 64
         outcome_type = pa.float64() if layer in getattr(module, "FLOAT64", ()) else pa.float32()
         schema = pa.schema(
-            [("region", text), ("country", text), ("year", pa.int32()), ("T", pa.float64()),
+            [("region", text), ("area", text), ("year", pa.int32()), ("T", pa.float64()),
              ("y", outcome_type), ("gdppc", pa.float32()), ("pop", pa.float32()),
              ("leaf_weight", number)] + [(name, text) for name in by_leaf]
         )
@@ -500,7 +507,7 @@ class DrawsTask:
                     "cluster": str(getattr(leaf, self.cluster)) if "cluster" in by_leaf else "",
                 }
                 yield pa.record_batch(
-                    [region, country, year, temperature_column,
+                    [region, area, year, temperature_column,
                      pa.array(values[outcome].ravel()), gdppc, pop,
                      pa.DictionaryArray.from_arrays(
                          zeros, pa.array([leaf.leaf_weight], type=pa.float64()))]
@@ -523,7 +530,7 @@ class DrawsTask:
         if self.cluster is None:
             cluster = "CAST(NULL AS VARCHAR)"
         else:
-            cluster = f"CAST(r.{'country' if self.cluster == 'country' else 'cluster'} AS VARCHAR)"
+            cluster = f"CAST(r.{'cluster' if self.cluster in LEAF_KEYS else 'area'} AS VARCHAR)"
         con.execute(f"""
             CREATE OR REPLACE VIEW standardized AS
             SELECT
@@ -575,8 +582,12 @@ def draws_tasks(config) -> List[DrawsTask]:
         problems.append("columns.temperature must be a temperature column of the folder")
     if not set(columns.scenario_columns) <= set(LEAF_KEYS):
         problems.append(f"columns.scenario_columns must be among {LEAF_KEYS}")
-    if columns.cluster is not None and columns.cluster not in ["country"] + LEAF_KEYS:
-        problems.append(f"columns.cluster must be country or among {LEAF_KEYS}")
+    of_region = [
+        name for name in pq.read_schema(folder / "regions.parquet").names
+        if name not in ("position", "region")
+    ]
+    if columns.cluster is not None and columns.cluster not in of_region + LEAF_KEYS:
+        problems.append(f"columns.cluster must be among {of_region + LEAF_KEYS}")
     if columns.sdev is not None or config.data.income_is_log:
         problems.append("a draws folder takes no columns.sdev and no income_is_log")
     if problems:
