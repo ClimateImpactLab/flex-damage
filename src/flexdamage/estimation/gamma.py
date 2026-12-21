@@ -90,7 +90,8 @@ def estimate_gamma(
         - n_zero_dropped : int - Rows left by the trim that are dropped because the outcome
           is zero (log_abs only)
         - negative_weight_share : float - Share of the weight on negative outcomes
-        - gamma_fitted : dict - Fitted gamma and its standard errors, only when gamma is fixed
+        - gamma_fitted : dict - Fitted gamma and its standard errors, only when gamma is fixed.
+          The standard errors beside gamma are then the one the config gives, or 0
         - gamma_comparison : dict - Gamma with the bins of the comparison temperature, only when
           the input has that column
         - gamma_band : dict - Band of the unit class, distance of the reported gamma outside it
@@ -139,15 +140,17 @@ def apply_gamma_settings(result: Dict, config: RunConfig) -> Dict:
     """Replace a fitted gamma by the one the config fixes and compare it with its band."""
     gamma_config = config.estimation.gamma
 
-    # A gamma fixed by the config replaces the fitted one, which is kept beside it
+    # A gamma fixed by the config replaces the fitted one, which is kept beside it.
+    # Its standard error is the one the config gives, 0 when it gives none
     if gamma_config.fixed is not None:
         se_keys = ["gamma_se", "gamma_se_iid", "gamma_se_hc1", "gamma_se_clustered"]
         result["gamma_fitted"] = {key: result[key] for key in ["gamma"] + se_keys}
+        fixed_se = gamma_config.fixed_se or 0.0
         result["gamma"] = gamma_config.fixed
         for key in se_keys:
-            result[key] = 0.0
+            result[key] = fixed_se
         result["gamma_quantiles"] = _compute_quantiles(
-            gamma_config.fixed, 0.0, gamma_config.n_quantiles
+            gamma_config.fixed, fixed_se, gamma_config.n_quantiles
         )
 
     # Compare the reported gamma, fixed or fitted, with the band of its unit class.

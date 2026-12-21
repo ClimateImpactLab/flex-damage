@@ -210,6 +210,14 @@ class GammaSettings(BaseModel):
                     "which is still reported",
     )
 
+    fixed_se: Optional[float] = Field(
+        None,
+        ge=0,
+        allow_inf_nan=False,
+        description="Standard error of the fixed gamma, which its quantiles are taken with. "
+                    "Without it they all equal the fixed gamma",
+    )
+
     backend: Literal["pyfixest", "fixest", "sums"] = Field(
         "pyfixest",
         description="Backend for fixed-effects regression: pyfixest (Python, default), "
@@ -255,6 +263,8 @@ class GammaSettings(BaseModel):
             raise ValueError("dependent 'log_abs' requires include_sign_in_fe")
         if self.bounds.unit_class is not None and self.dependent != "log_abs":
             raise ValueError("bounds.class requires dependent 'log_abs'")
+        if self.fixed_se is not None and self.fixed is None:
+            raise ValueError("fixed_se requires fixed")
         return self
 
 

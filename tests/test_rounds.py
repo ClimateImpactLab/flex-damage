@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import yaml
+from scipy.stats import norm
 
 from flexdamage import FlexDamagePipeline
 from flexdamage.build.standardize import load_standardized, standardize
@@ -261,6 +262,23 @@ class TestRounds:
         assert results["gamma_se_hc1"] == 0.0
         assert results["gamma_fitted"]["gamma_se_hc1"] == rounds.result("c")["gamma_se_hc1"]
         assert_frames(frames, by_query(config, table, [0.3] * 5), rel=1e-10)
+
+    def test_fixed_gamma_with_a_standard_error_is_fitted_at_its_quantiles(
+        self, test_config, temp_dir
+    ):
+        """Test that a fixed gamma given a standard error is fitted at each of its quantiles."""
+        test_config["estimation"]["gamma"].update(fixed=0.3, fixed_se=0.05)
+        config, table = load(test_config, temp_dir)
+
+        tasks = [TableTask("table", str(table))]
+        results, frames, rounds = estimate(config, tasks, temp_dir / "run")
+
+        quantiles = norm.ppf(np.linspace(0.05, 0.95, 5), loc=0.3, scale=0.05).tolist()
+        assert results["gamma_quantiles"] == quantiles and len(set(quantiles)) == 5
+        assert rounds.result("c")["gammas"] == quantiles
+        assert results["gamma"] == 0.3 and results["gamma_se"] == 0.05
+        assert results["gamma_fitted"]["gamma_se_hc1"] == rounds.result("c")["gamma_se_hc1"]
+        assert_frames(frames, by_query(config, table, quantiles), rel=1e-10)
 
     def test_pool_and_tasks_agree(self, draws_config, temp_dir):
         """Test that tasks mapped one by one, as a job array would, give those of the pool."""

@@ -227,6 +227,46 @@ class TestGammaOptions:
         assert [result[key] for key in se_keys] == [0.0] * 4
         assert result["gamma_fitted"] == {key: fitted[key] for key in ["gamma"] + se_keys}
 
+    def test_gamma_fixed_with_its_standard_error(self, log_config, temp_dir):
+        """Test that a fixed gamma given a standard error has the quantiles of a fit with both."""
+        fitted = fit_gamma(log_config, temp_dir)
+        log_config["estimation"]["gamma"].update(
+            fixed=float(fitted["gamma"]), fixed_se=float(fitted["gamma_se"])
+        )
+        result = fit_gamma(log_config, temp_dir)
+
+        se_keys = ["gamma_se", "gamma_se_iid", "gamma_se_hc1", "gamma_se_clustered"]
+        n_quantiles = log_config["estimation"]["gamma"]["n_quantiles"]
+        assert result["gamma"] == fitted["gamma"]
+        assert result["gamma_quantiles"] == fitted["gamma_quantiles"]
+        assert len(set(result["gamma_quantiles"])) == n_quantiles
+        assert [result[key] for key in se_keys] == [fitted["gamma_se"]] * 4
+        assert result["gamma_fitted"] == {key: fitted[key] for key in ["gamma"] + se_keys}
+
+    def test_gamma_fixed_with_no_standard_error(self, log_config, temp_dir):
+        """Test that a standard error of 0 leaves a fixed gamma as without one."""
+        log_config["estimation"]["gamma"].update(fixed=1.0, fixed_se=0)
+        result = fit_gamma(log_config, temp_dir)
+
+        assert result["gamma_se"] == 0.0
+        assert result["gamma_quantiles"] == [1.0] * log_config["estimation"]["gamma"]["n_quantiles"]
+
+    @pytest.mark.parametrize("settings, message", [
+        ({"fixed_se": 0.1}, "fixed_se requires fixed"),
+        ({"fixed": 1.0, "fixed_se": -0.1}, "greater than or equal to 0"),
+        ({"fixed": 1.0, "fixed_se": float("inf")}, "finite number"),
+    ])
+    def test_config_refuses_a_standard_error_it_cannot_use(
+        self, log_config, temp_dir, settings, message
+    ):
+        """Test that the standard error of a fixed gamma needs the gamma and cannot be negative."""
+        log_config["estimation"]["gamma"].update(settings)
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(log_config))
+
+        with pytest.raises(ValueError, match=message):
+            load_config(config_path)
+
     def test_gamma_clustered_by_column(self, log_config, temp_dir):
         """Test that the standard error is clustered by the cluster column of the input."""
         default = fit_gamma(log_config, temp_dir)

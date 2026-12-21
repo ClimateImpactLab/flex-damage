@@ -97,8 +97,11 @@ This is the fit that release 1.3.1 published as `<name>_country`.
 
 In a dataset on draws gamma is fixed at the value fitted on the means, and the
 gamma fitted on the draws is kept beside it as `gamma_fitted` in
-`global_results.json`. Everything else in its config is that of the dataset on
-means. Agriculture valued keeps SSP2 and SSP3, as its dataset on means does.
+`global_results.json`. Its 19 quantiles all equal that value. With
+`estimation.gamma.fixed_se` set to the standard error of the fit on the means,
+they are the 19 quantiles of the dataset on means instead. Everything else in
+its config is that of the dataset on means. Agriculture valued keeps SSP2 and
+SSP3, as its dataset on means does.
 
 The tables per draw are large and are not kept. The configs name them under
 `inputs/<sector>/<layer>/country_draws/`, and `MANIFEST.json` says how each is
