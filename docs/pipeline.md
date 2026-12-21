@@ -34,7 +34,8 @@ step and keeps a record of each.
 | Rule | For each | What it does |
 |---|---|---|
 | `link_input` | input table | links the table of the earlier release into `inputs/` |
-| `hash_input` | input table | computes its sha256 and stops if it is not the one of the `MANIFEST.json` of the earlier release |
+| `build_draws` | draws folder | lists and checks the leaves of the projection store of a sector and writes the folder the fits on every draw by impact region read |
+| `hash_input` | input table or draws folder | computes its sha256 and stops if it is not the one of the `MANIFEST.json` of the earlier release |
 | `manifest` | release | writes `inputs/MANIFEST.json` |
 | `variant` | dataset and run | writes the config of the fit: the config of the repository with the inputs folder, the folder of the fit and the constraints of the run |
 | `fit` | dataset and run | runs the pipeline and writes `fit.json`, the record of the fit |
@@ -45,9 +46,26 @@ step and keeps a record of each.
 | `record` | release | gathers the time and memory of every job, the versions and the table of the datasets |
 
 A dataset fitted on every draw takes its gamma from the same dataset fitted on
-means in the same run, so that fit comes first. The tables per draw are removed
-when the fits that read them have ended. Release 2.0.0 did not keep its own, so
-until they are built again a release is run on the means, with `samples=means`.
+means in the same run, so that fit comes first.
+
+By country, a fit on every draw reads a table per draw, removed when the fits
+that read it have ended. Release 2.0.0 did not keep its own, so until they are
+built again those datasets are left out, with `samples=means` or
+`resolutions=ir`.
+
+By impact region, a fit on every draw reads a draws folder (`data.format:
+draws`), which `build_draws` writes under `inputs/` from the projection store
+of the sector. The folder lists the leaves of the store with their temperature,
+income and population. It does not hold their rows: the fit reads them from the
+store, with a pool of workers on one node, in rounds it keeps in a run folder
+until it has ended, so that a job submitted again goes on from its last round.
+
+A sector has one folder a layer, which its datasets share, and agriculture one
+a crop. The folder of energy valued also holds the fuel prices it is valued at,
+and the one of agriculture valued the trading group of each region, which its
+fit clusters by. `MANIFEST.json` lists the files of each folder, its sources
+with their sha256, and the weights a sector lays over the tables of the climate
+models.
 
 ### The two environments
 
@@ -69,9 +87,12 @@ level can also be given on the command line, after `--config`.
 | `place` | folder of the release |
 | `work` | folder of what is not published: the config and the folder of each fit |
 | `runs` | the two runs and the constraint preset of each |
-| `sectors`, `subsectors`, `samples`, `resolutions` | the datasets to make; empty means all. `samples` is `means` or `draws`, `resolutions` is `ir` or `country` |
+| `sectors`, `subsectors`, `samples`, `resolutions`, `formats` | the datasets to make; empty means all. `samples` is `means` or `draws`, `resolutions` is `ir` or `country`, `formats` is `table` or `folder` (a dataset by impact region on every draw reads a draws folder) |
 | `python` | Python of the release environment |
 | `inputs.reference` | inputs folder of the earlier release, which the tables are linked to |
+| `climate`, `climate_sha256` | temperature file the draws folders are built from, and the sha256 it must have |
+| `build` | what else the draws folders are built from: `econ` and `weights`, shared by the sectors, and under `build.<sector>` the `store` of the sector. A value under a sector, or under `build.<sector>.<layer>`, replaces the shared one. `{name}` in a store is the name of the folder without `_ir_draws`, the crop for agriculture. `prices` is the price file of a layer valued at prices; `years` and `absent_as_zero` are passed to the builder when given |
+| `keep_rounds` | `true` keeps the run folder of the fits that read a draws folder |
 | `compare` | parameters folder of the earlier release, the tolerances, and `strict` to fail when a dataset is outside them |
 | `commit` | commit of the library, for a copy of the repository without git |
 
@@ -102,13 +123,22 @@ snakemake $P --config $C sectors=energy subsectors=total place=/path/to/test/pla
 `--config` takes every word that follows it, so a target such as `jobs` goes
 before it.
 
+The draws folders of a release with datasets by impact region on every draw
+are built from the temperature file `climate` names, which must have the
+sha256 of `climate_sha256`. A folder is not built from a file with another
+sha256, and a folder that was built from one stops the release at its entry,
+before the fits that read it. Where the file is elsewhere, its copy is given
+as `climate=/path/to/temperature.csv`. `MANIFEST.json` has the path and the
+sha256 of the file each folder was built from.
+
 The same command again runs only what is missing: after a failure, or after a
 stop, the fits that ended are kept. A table or a config that changed runs its
 fits again, and what follows them. A change of the code does not: remove the
 `fit.json` of a fit to have it run again.
 
 The small release of the tests runs on a laptop in a few minutes, on made-up
-tables, into `test-release/`:
+tables, into `test-release/`. It leaves out the datasets that read a draws
+folder, which is built from a projection store:
 
 ```bash
 snakemake --cores 4 --configfile workflow/config/test.yaml
@@ -117,7 +147,8 @@ snakemake --cores 4 --configfile workflow/config/test.yaml
 ### What a job asks
 
 `workflow/config/resources.yaml` holds the CPUs, memory and time limit of every
-rule, with entries for the datasets that need more. A job goes to the first of
+rule, with entries for the datasets that need more, and the workers of the
+fits that read a draws folder. A job goes to the first of
 the partitions `caslake`, `cil` and `amd` that holds its CPUs and its memory,
 with the account `cil` and a QOS equal to the partition.
 
@@ -131,7 +162,7 @@ Under `place`:
 
 | Path | What |
 |---|---|
-| `inputs/` | the tables, and `MANIFEST.json` with the sha256 of each |
+| `inputs/` | the tables and the draws folders, and `MANIFEST.json` with the sha256 of each |
 | `parameters/<run>/` | the four files of every dataset |
 | `release/` | the two archives, `README.md` and `manifest.json` |
 | `logs/<rule>/` | one log per job. Each attempt starts with its node, Slurm job, partition, CPUs and memory, and ends with the exit code, the seconds and the peak memory |
@@ -143,7 +174,8 @@ Under `place`:
 | `record/benchmarks.tsv`, `versions.json`, `datasets.tsv` | every job in one table, the versions of the run, and the datasets |
 
 Under `work`: `variants/` (the config of each fit), `fits/` (the folder of
-each fit, with its `fit.json`), `jobs.tsv` and `.snakemake/`, where Snakemake
+each fit, with its `fit.json` and, while it runs, the run folder `rounds/` of
+a fit that reads a draws folder), `jobs.tsv` and `.snakemake/`, where Snakemake
 keeps its own files and the output of the Slurm jobs. The log of each launch
 is in `.snakemake/log/` of the folder the command is given from.
 
