@@ -102,8 +102,16 @@ SECTORS = {
 # archive. The last two say what the dataset is fitted on.
 COUNTRY_SUFFIXES = ("_country_unconstrained", "_country_means", "_country_draws", "_country")
 
-# What the folders by country of release 2.0.0 hold
-COUNTRY_FOLDERS = {
+# Suffix of a subsector by impact region fitted on every draw, and its folder of the archive
+DRAWS_SUFFIX, DRAWS_FOLDER = "_draws", "ir_draws"
+
+# What the folders named after what their datasets are fitted on hold
+SAMPLE_FOLDERS = {
+    "ir_draws": (
+        "the datasets by impact region fitted on every draw, with gamma fixed at the "
+        "value fitted on the means and the gamma fitted on the draws kept as "
+        "gamma_fitted in global_results.json"
+    ),
     "country_means": "the datasets by country fitted on the means over the Monte Carlo draws",
     "country_draws": (
         "the datasets by country fitted on every draw, with gamma fixed at the value "
@@ -180,12 +188,12 @@ def check_same_datasets(main: List[dict], second: List[dict]) -> None:
         raise ValueError("The two runs do not hold the same datasets: " + ", ".join(apart))
 
 
-def country_folders_text(datasets: List[dict]) -> str:
-    """Return a sentence on each folder by country the datasets have, or an empty string."""
+def sample_folders_text(datasets: List[dict]) -> str:
+    """Return a sentence on each folder named after a sample the datasets have, or an empty string."""
     resolutions = {d["resolution"] for d in datasets}
     return " ".join(
         f"{folder}/ holds {text}."
-        for folder, text in COUNTRY_FOLDERS.items()
+        for folder, text in SAMPLE_FOLDERS.items()
         if folder in resolutions
     )
 
@@ -320,14 +328,17 @@ def collect_datasets(input_dir: Path) -> List[dict]:
         if subsector.endswith("_country_collapsed"):
             continue
 
-        # Resolution is encoded in the subsector suffix, and for a dataset by
-        # country so is what it is fitted on. We split it out so the zip lays
-        # out cleanly as <sector>/{ir,country_means,country_draws}/<sub>/
+        # Resolution is encoded in the subsector suffix, and so is what a dataset
+        # by country or on every draw is fitted on. We split it out so the zip lays
+        # out cleanly as <sector>/{ir,ir_draws,country_means,country_draws}/<sub>/
         resolution, sub_clean = "ir", subsector
         for suffix in COUNTRY_SUFFIXES:
             if subsector.endswith(suffix):
                 resolution, sub_clean = suffix[1:], subsector[: -len(suffix)]
                 break
+        else:
+            if subsector.endswith(DRAWS_SUFFIX):
+                resolution, sub_clean = DRAWS_FOLDER, subsector[: -len(DRAWS_SUFFIX)]
 
         # Find associated files
         stem = csv_path.stem
@@ -522,8 +533,8 @@ def generate_readme(version: str, datasets: List[dict], run: Optional[str] = Non
     if any(d.get("has_quantile") for d in datasets):
         n_columns = 13
         quantile_text = " quantile is the probability of the\ngamma quantile of the row."
-    # The folders by country, where the datasets say what they are fitted on
-    country_text = country_folders_text(datasets)
+    # The folders of the datasets that say what they are fitted on
+    country_text = sample_folders_text(datasets)
     if country_text:
         country_text = "\n\n" + "\n".join(textwrap.wrap(country_text, 76))
     run_paragraph = run_text(version, run)
@@ -766,7 +777,7 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
             "Layers: " + ", ".join(f"`{name}/`" for name in layers) + ". "
             "Resolutions: " + ", ".join(f"`{name}/`" for name in resolutions) + "."
         )
-        country_text = country_folders_text(sector_datasets)
+        country_text = sample_folders_text(sector_datasets)
         if country_text:
             available += " " + country_text
         layout = f"""  <layer>/<resolution>/<subsector>/

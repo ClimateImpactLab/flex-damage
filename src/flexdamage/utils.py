@@ -12,6 +12,21 @@ from typing import Optional
 DUCKDB_SHARE = 0.75
 
 
+def available_cpus() -> int:
+    """
+    Return the CPUs given to the process: the fewest of those of the machine, those the
+    process may run on, and those of its Slurm task. Inside a job that is the request of
+    the job, not the CPUs of the node.
+    """
+    counts = [os.cpu_count() or 1]
+    if hasattr(os, "sched_getaffinity"):
+        counts.append(len(os.sched_getaffinity(0)))
+    per_task = os.environ.get("SLURM_CPUS_PER_TASK", "")
+    if per_task.isdigit() and int(per_task) > 0:
+        counts.append(int(per_task))
+    return max(1, min(counts))
+
+
 def job_memory_gb() -> Optional[float]:
     """Return the memory of the Slurm job in GB, or None outside a job."""
     per_node = os.environ.get("SLURM_MEM_PER_NODE")

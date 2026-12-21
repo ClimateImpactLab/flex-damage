@@ -29,7 +29,7 @@ from typing import Optional, Union
 import duckdb
 
 from ..config import RunConfig
-from ..utils import limit_duckdb_memory
+from ..utils import available_cpus, limit_duckdb_memory
 from .readers import detect_format, source_to_temp_parquet
 
 logger = logging.getLogger(__name__)
@@ -93,7 +93,7 @@ def standardize(
     con = duckdb.connect()
 
     # Use all available threads
-    n_threads = os.cpu_count() or 1
+    n_threads = available_cpus()
     con.execute(f"SET threads = {n_threads}")
     limit_duckdb_memory(con, config.execution.memory_limit_gb)
 

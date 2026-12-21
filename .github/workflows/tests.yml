@@ -21,7 +21,7 @@ jobs:
       # Update the reference results in tests/baseline only when a change is meant to alter them
       - run: python -m pip install pip==26.3
       - run: >-
-          python -m pip install ".[dev]"
+          python -m pip install ".[dev,zarr]"
           -c .github/constraints/py${{ matrix.python-version }}.txt
           --build-constraint .github/constraints/py${{ matrix.python-version }}.txt
       - run: python -m pytest

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flexdamage"
-version = "2.0.0"
+version = "2.1.0"
 description = "Flexible Climate Damage Function Estimation"
 readme = "README.md"
 license = {text = "MIT"}
@@ -54,6 +54,7 @@ zarr = [
     "xarray>=2023.1.0",
     "zarr>=2.16.0",
     "netcdf4>=1.6.0",
+    "h5py>=3.8.0",
 ]
 diagnostics = [
     "matplotlib>=3.7.0",
@@ -69,6 +70,8 @@ all = [
 
 [project.scripts]
 flexdamage = "flexdamage.pipeline:run_pipeline"
+flexdamage-rounds = "flexdamage.estimation.rounds:main"
+flexdamage-build = "flexdamage.build.draws:main"
 
 [project.urls]
 Homepage = "https://github.com/ClimateImpactLab/flex-damage"

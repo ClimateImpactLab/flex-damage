@@ -112,10 +112,14 @@ class ColumnMapping(BaseModel):
 class DataSettings(BaseModel):
     """Data source configuration."""
 
-    source: str = Field(..., description="Path to source data (zarr, parquet, csv, nc4)")
+    source: str = Field(
+        ..., description="Path to source data (zarr, parquet, csv, nc4), or a draws folder"
+    )
     format: Optional[str] = Field(
         None,
-        description="Data format (auto-detected from extension if not specified)",
+        description="Data format (auto-detected from extension if not specified). "
+                    "draws reads the leaves of a projection through a draws folder, "
+                    "with the sums backend",
     )
 
     columns: ColumnMapping = Field(..., description="Column name mappings")
@@ -206,10 +210,12 @@ class GammaSettings(BaseModel):
                     "which is still reported",
     )
 
-    backend: Literal["pyfixest", "fixest"] = Field(
+    backend: Literal["pyfixest", "fixest", "sums"] = Field(
         "pyfixest",
-        description="Backend for fixed-effects regression: pyfixest (Python, default) or "
-                    "fixest (R via subprocess; ~50-200x faster on large data, requires R + fixest + data.table + jsonlite installed)",
+        description="Backend for fixed-effects regression: pyfixest (Python, default), "
+                    "fixest (R via subprocess; ~50-200x faster on large data, requires R + fixest + data.table + jsonlite installed) or "
+                    "sums (the exact solution from sums by group and year, the rows stay in DuckDB, "
+                    "and the regional step runs on sums too)",
     )
 
     temperature_bins: float = Field(
@@ -493,6 +499,17 @@ class RunConfig(BaseModel):
     estimation: EstimationSettings = Field(default_factory=EstimationSettings)
     output: OutputSettings
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
+
+    @model_validator(mode="after")
+    def validate_sums_backend(self) -> "RunConfig":
+        if (
+            self.estimation.gamma.backend == "sums"
+            and self.data.columns.comparison_temperature is not None
+        ):
+            raise ValueError("backend 'sums' takes no comparison_temperature")
+        if self.data.format == "draws" and self.estimation.gamma.backend != "sums":
+            raise ValueError("data.format 'draws' requires estimation.gamma.backend 'sums'")
+        return self
 
     @property
     def output_filename_base(self) -> str:

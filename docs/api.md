@@ -106,6 +106,63 @@ a standardized parquet file with fixed column names for downstream estimation.
 
 ---
 
+### `build_ir_draws(sector, layer, store, climate, econ, weights, out, ...) -> dict` {#build_ir_draws}
+
+```python
+from flexdamage.build.draws import build_ir_draws
+
+entry = build_ir_draws(
+    "labor", "physical", store, climate, econ, weights, "labor/physical/ir_draws/labor_ir_draws",
+    workers=32,
+)
+print(entry["leaves_used"], entry["leaves_not_used"])
+```
+
+Write the draws folder of one sector and layer: the input of a fit by impact
+region on every draw. The command `flexdamage-build` calls it.
+
+**Parameters:**
+
+| Name | Type | Description |
+|------|------|-------------|
+| `sector` | `str` | `labor`, `mortality`, `agriculture`, `agriculture_value` or `energy` |
+| `layer` | `str` | `physical` or `valued` |
+| `store` | `str` or `Path` | Projection store of the sector |
+| `climate` | `str` or `Path` | Temperature file |
+| `econ` | `str` or `Path` | Income store |
+| `weights` | `str` or `Path` | Folder of the weights tables of the climate models |
+| `out` | `str` or `Path` | Draws folder to write |
+| `years` | `tuple` of `int`, optional | First and last year, those of the sector if not given |
+| `absent_as_zero` | `bool` | Give the weight 0 to a climate model the weights tables do not list |
+| `workers` | `int` | Processes that check the leaves |
+| `prices` | `str` or `Path`, optional | Prices file, for a layer valued at prices |
+
+**Returns:**
+
+`dict` - The entry of the folder, as written to `draws.json`.
+
+**Raises:**
+
+`ValueError` when a climate model with a weight has no leaf to use in a
+scenario. The message names the scenarios and the models.
+
+---
+
+### `draws_tasks(config) -> list` {#draws_tasks}
+
+```python
+from flexdamage.build.draws import draws_tasks
+
+tasks = draws_tasks(config)
+```
+
+Return the tasks of the rounds for a config with `data.format: draws`: one per
+climate model of each scenario. A task streams the rows of its leaves from the
+projection files. It raises `ValueError` when the columns of the config do not
+fit the draws folder.
+
+---
+
 ## Estimation
 
 ### `estimate_gamma(con, config) -> dict` {#estimate_gamma}
@@ -241,6 +298,45 @@ epsilon = rho * u_global + zeta * T * v_scenario + eta * noise
 | `zeta` | `float` | Temperature-dependent error scale |
 | `eta` | `float` | Residual noise standard deviation |
 | `rsqr2` | `float` | R-squared of error model fit |
+
+---
+
+### `Rounds(config, tasks, run_dir, workers=1, keep=False)` {#Rounds}
+
+```python
+from flexdamage.build.draws import draws_tasks
+from flexdamage.estimation.rounds import Rounds
+
+rounds = Rounds(config, draws_tasks(config), "/path/to/run", workers=32)
+global_results = rounds.gamma()
+tables = rounds.regional()
+```
+
+The estimation of one config in rounds over the partial sums of its tasks,
+the sums backend. `FlexDamagePipeline` uses it when the config sets
+`estimation.gamma.backend: sums`, and the command `flexdamage-rounds` runs it
+or one of its steps.
+
+**Parameters:**
+
+| Name | Type | Description |
+|------|------|-------------|
+| `config` | `RunConfig` | Pipeline configuration |
+| `tasks` | `list` | Tasks that together hold every row once: those of `draws_tasks`, or a `TableTask` on a standardized parquet |
+| `run_dir` | `str` or `Path` | Run folder, kept between runs |
+| `workers` | `int` | Processes that map tasks at the same time |
+| `keep` | `bool` | Keep the partials of round b after its reduce |
+
+**Methods:**
+
+| Method | What it does |
+|--------|--------------|
+| `gamma()` | Runs rounds a and b and returns the results of the gamma step, with the keys of `estimate_gamma` |
+| `regional(gamma_quantiles=None)` | Runs rounds c and d and returns one table of regional parameters with their error terms per gamma value |
+| `sums()` | Runs rounds a and b and the map of round c, which fits with other constraints can share |
+| `map(round_name, task_name)` | Maps one task of one round |
+| `reduce(round_name)` | Adds the partials of one round, solves, and writes its tables and `result.json` |
+| `counts()` | Returns the rows and the regions of the tasks |
 
 ---
 

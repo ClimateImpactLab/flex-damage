@@ -17,7 +17,7 @@ Or from command line:
     python -m flexdamage.run config.yaml
 """
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 from .config import RunConfig, load_config
 from .pipeline import FlexDamagePipeline, run_pipeline
