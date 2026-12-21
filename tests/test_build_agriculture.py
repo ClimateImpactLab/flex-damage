@@ -10,12 +10,21 @@ import pytest
 import yaml
 
 from flexdamage.build.draws import build_ir_draws, draws_tasks
+from flexdamage.build.tables import build_tables
 from flexdamage.build.sectors import SECTORS, agriculture
 from flexdamage.config import load_config
 
-from conftest import CROP_ENDS_EARLY, CROP_FILES, CROP_LACKS_FILE, STORE_REGIONS, STORE_YEARS
+from conftest import (
+    CROP_ENDS_EARLY,
+    CROP_FILES,
+    CROP_LACKS_FILE,
+    STORE_REGIONS,
+    STORE_YEARS,
+    write_leaf_file,
+)
 from test_build_draws import YEARS, assert_same_fit, rows_of, run, stored
 from test_build_mortality import two_configs
+from test_build_tables import CELL, over_models
 
 PLAIN, HIST = CROP_FILES
 OUTCOME = "log_yield_impact"
@@ -126,3 +135,87 @@ class TestCropDraws:
         assert len(files) == 46 * 2 and all(name.endswith(tuple(CROP_FILES)) for name in files)
         assert json.loads((folder / "draws.json").read_text())["leaves_used"] == 46
         assert_same_fit(on_draws, on_table)
+
+
+# The rows of an aggregated file of the made-up tree: three countries among the world, a region and a group
+PAIR = [name.replace(".nc4", "-aggregated.nc4") for name in CROP_FILES]
+PAIR_ROWS = ["", "AAA", "AAA.1", "BBB", "FUNDX", "CCC"]
+NO_PAIR = ("batch0", "rcp85", "inmcm4", "high", "SSP2")
+PAIR_ENDS_EARLY = ("batch1", "rcp85", "CCSM4", "low", "SSP2")
+
+
+@pytest.fixture
+def crop_store_with_countries(crop_store):
+    """The crop tree with the aggregated pair in every leaf but one, one pair ending in 2020."""
+    rng = np.random.default_rng(47)
+    for leaf in crop_store["leaves"]:
+        if leaf == NO_PAIR:
+            continue
+        for k, name in enumerate(PAIR):
+            years = range(2008, 2021) if leaf == PAIR_ENDS_EARLY and k == 1 else range(2008, 2022)
+            write_leaf_file(crop_store["store"].joinpath(*leaf) / name, ["rebased"], years,
+                            PAIR_ROWS, rng, scale=0.1)
+    return crop_store
+
+
+class TestCropCountries:
+    """Tests for the countries of a crop, read from the aggregated pair of a leaf."""
+
+    def test_files_that_hold_the_countries(self, crop_store):
+        """Test that the pair is named after the two files of the tree."""
+        assert agriculture.COUNTRY_LAYERS == ("physical",)
+        assert list(agriculture.country_files(crop_store["store"], "physical")) == PAIR
+
+    def test_country_values(self, crop_store_with_countries):
+        """Test the outcome of the countries: the rows without a dot that are not a group."""
+        leaf = crop_store_with_countries["store"].joinpath("batch0", "rcp85", "CanESM2", "low", "SSP3")
+
+        countries, values = agriculture.country_values(leaf, "physical", YEARS)
+        without_labels, again = agriculture.country_values(leaf, "physical", YEARS, labels=False)
+
+        expected = stored(leaf / PAIR[0], "rebased", YEARS) - stored(leaf / PAIR[1], "rebased", YEARS)
+        assert countries.tolist() == ["AAA", "BBB", "CCC"] and without_labels.size == 0
+        assert values[OUTCOME].dtype == np.float32
+        np.testing.assert_array_equal(values[OUTCOME], expected[:, [1, 3, 5]])
+        np.testing.assert_array_equal(again[OUTCOME], values[OUTCOME])
+
+    def test_leaf_without_its_countries(self, crop_store_with_countries):
+        """Test that a leaf has no countries without its pair, or when the pair lacks a year."""
+        store = crop_store_with_countries["store"]
+
+        assert agriculture.country_values(store.joinpath(*NO_PAIR), "physical", YEARS) is None
+        assert agriculture.country_values(store.joinpath(*PAIR_ENDS_EARLY), "physical", YEARS) is None
+        assert agriculture.country_values(store.joinpath(*PAIR_ENDS_EARLY), "physical", YEARS[:-1])
+
+    def test_tables_by_country(self, crop_store_with_countries, temp_dir):
+        """Test the tables by country: the countries of the pairs, with the weights of the sector."""
+        store = crop_store_with_countries
+        places = ("agriculture", "physical", store["store"], store["climate"], store["econ"],
+                  store["weights"])
+        build(store, temp_dir / "draws")
+        leaves = pd.read_parquet(temp_dir / "draws" / "leaves.parquet")
+        frames = []
+        for leaf in leaves[leaves["usable"]].itertuples():
+            found = agriculture.country_values(leaf.leaf, "physical", YEARS)
+            if found is None:
+                continue
+            frames.append(pd.DataFrame({
+                "batch": leaf.batch, "rcp": leaf.rcp, "gcm": leaf.gcm, "iam": leaf.iam, "ssp": leaf.ssp,
+                "weight": leaf.weight, "year": np.repeat(YEARS, 3), "region": np.tile(found[0], len(YEARS)),
+                "value": found[1][OUTCOME].ravel().astype(float),
+            }))
+        rows = pd.concat(frames, ignore_index=True)
+
+        means = build_tables("means", *places, temp_dir / "means", years=STORE_YEARS)
+        draws = build_tables("country-draws", *places, temp_dir / "country", years=STORE_YEARS)
+
+        entry = means["country_means.parquet"]
+        assert (entry["leaves_used"], entry["leaves_without_countries"], entry["regions"]) == (46, 2, 3)
+        table = pd.read_parquet(temp_dir / "means" / "country_means.parquet").rename(columns={"model": "iam"})
+        both = table.merge(over_models(rows, CELL), on=CELL, validate="1:1")
+        assert len(both) == len(table) == 8 * 12 * 3
+        np.testing.assert_allclose(both[OUTCOME], both["value"], rtol=1e-12)
+        np.testing.assert_array_equal(both["n_models_x"], both["n_models_y"])
+        by_region = pd.read_parquet(temp_dir / "means" / "ir_means.parquet")
+        assert sorted(by_region["region"].unique()) == sorted(STORE_REGIONS)
+        assert draws["country_draws.parquet"]["rows"] == 44 * 12 * 3
