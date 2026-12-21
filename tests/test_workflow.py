@@ -508,6 +508,35 @@ class TestRequest:
             (200, "large", False), (250, "large", True)]
         assert row["retries"] == "250 GB on large, 250 GB on large"
 
+    def test_workers_are_one_unless_the_entry_says_more(self):
+        """Test that a request has the workers of its entry, and one without them."""
+        resources = {**RESOURCES, "rules": {"fit": [
+            {"cpus": 4, "mem_gb": 64, "hours": 14},
+            {"where": {"resolution": "ir", "sample": "draws"}, "cpus": 64, "workers": 32},
+        ]}}
+
+        assert release.request(resources, "fit", dataset())["workers"] == 1
+        assert release.request(resources, "fit", dataset(sample="draws"))["workers"] == 32
+        assert release.job_row(resources, "fit", dataset())["workers"] == ""
+        assert release.job_row(resources, "fit", dataset(sample="draws"))["workers"] == 32
+
+    @pytest.mark.parametrize("sector, subsector, layer", [
+        ("labor", "combined", "physical"),
+        ("mortality", "allcause", "valued"),
+        ("agriculture", "corn", "physical"),
+        ("agriculture_value", "combined_main_spec", "valued"),
+        ("energy", "total", "valued"),
+    ])
+    def test_fit_by_impact_region_on_every_draw_asks_one_node(self, sector, subsector, layer):
+        """Test that the repository asks 64 CPUs, 240 GB and 33 workers for these fits, on cil."""
+        resources = yaml.safe_load((ROOT / "workflow" / "config" / "resources.yaml").read_text())
+        asked = release.request(resources, "fit", dataset(sector, subsector, layer, sample="draws"))
+        again = release.request(resources, "fit", dataset(sector, subsector, layer, sample="draws"), 2)
+
+        assert (asked["cpus"], asked["mem_gb"], asked["workers"]) == (64, 240, 33)
+        assert asked["partition"] == "cil" and asked["runtime"] == 60
+        assert (again["mem_gb"], again["partition"]) == (250, "cil")
+
     def test_resources_of_the_repository_hold_every_job(self, datasets):
         """Test that every fit of the release has a partition on each of its attempts."""
         resources = yaml.safe_load((ROOT / "workflow" / "config" / "resources.yaml").read_text())

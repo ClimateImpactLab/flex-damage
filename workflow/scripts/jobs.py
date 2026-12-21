@@ -3,8 +3,9 @@
 List the jobs of a release: one line per job with what it asks.
 
 Each line gives the rule, the dataset and the run of a job, its CPUs, its
-memory, its time limit and its partition, the memory and partition of each
-retry, and whether a fit is already done. A job whose memory is already that
+workers when it runs more than one, its memory, its time limit and its
+partition, the memory and partition of each retry, and whether a fit is
+already done. A job whose memory is already that
 of the largest node says "no room to grow". Nothing is submitted.
 
 Usage: jobs.py --configs DIR --resources FILE --work DIR --runs RUN [RUN ...]
@@ -23,7 +24,7 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release  # noqa: E402
 
-FIELDS = ["rule", "dataset", "run", "cpus", "mem_gb", "hours", "partition", "retries", "done"]
+FIELDS = ["rule", "dataset", "run", "cpus", "workers", "mem_gb", "hours", "partition", "retries", "done"]
 
 
 def rows_of(datasets, resources, runs, work, compare):

@@ -264,7 +264,8 @@ def partition_of(resources, cpus, mem_gb):
 def request(resources, rule, dataset=None, attempt=1):
     """
     Return what a job asks on a given attempt: cpus, mem_gb, mem_mb, runtime
-    in minutes, partition, and whether its memory is at the largest node.
+    in minutes, partition, whether its memory is at the largest node, and the
+    workers it runs, one unless its entry says more.
 
     The memory grows by the retry factor with each attempt, up to the largest
     node, and the partition is the one of that memory.
@@ -285,6 +286,7 @@ def request(resources, rule, dataset=None, attempt=1):
         "runtime": int(math.ceil(base["hours"] * 60)),
         "partition": partition,
         "at_limit": mem_gb >= limit,
+        "workers": int(base.get("workers", 1)),
     }
 
 
@@ -305,6 +307,7 @@ def job_row(resources, rule, dataset=None, run=None):
         "dataset": dataset["name"] if dataset else "",
         "run": run or "",
         "cpus": first["cpus"],
+        "workers": first["workers"] if first["workers"] > 1 else "",
         "mem_gb": f"{first['mem_gb']:g}",
         "hours": f"{first['runtime'] / 60:g}",
         "partition": first["partition"],
