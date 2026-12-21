@@ -184,6 +184,11 @@ FE groups: sign(y) $\times$ region $\times$ floor(T / 0.5).
 Clustered SE: two-way by group and year.
 Output: 19 quantiles from $N(\hat{\gamma}, SE)$.
 
+With `estimation.gamma.backend: sums` the same regression is solved from sums.
+Both fixed effects are constant inside a cell, a group in a year, so the fit
+needs seven sums per cell and not the rows. Gamma and its standard errors are
+those of pyfixest up to the tolerance of its demeaning.
+
 ### 3. Regional polynomials (x19 parallel)
 
 For each gamma quantile, DuckDB computes sufficient statistics via
@@ -252,6 +257,65 @@ region, by gamma quantile. With `output.quantile_column: true` a 13th column,
 `quantile`, holds the probability of the gamma quantile of each row. With
 `sector.layer` set to `physical` or `valued`, the layer follows the subsector
 in the file names, as in `mortality__allcause__valued__regional_parameters.csv`.
+
+## Fits on every draw
+
+A dataset by impact region on every draw has 12 to 17 billion rows. Every step
+of the estimation depends on the rows only through sums, so with the sums
+backend the rows are read in tasks that never hold them: a task turns its rows
+into a small table of partial sums with one query, and a reduce adds the
+partials of all the tasks and solves. The estimation is four such rounds, each
+needing the result of the one before:
+
+| Round | What its map sums | What its reduce gives |
+|---|---|---|
+| a | the count of the rows by the size of the outcome, the weighted means by year and scenario, the sums of the temperature by region | the rows of the trim, the global means |
+| b | the sums of the gamma regression by cell | the trim threshold, gamma and its standard errors |
+| c | the sums of the regional fit by region and gamma quantile | the regional curves, the HC1 standard error of gamma |
+| d | the sums of the residuals by region and gamma quantile | the error terms |
+
+The numbers are those of the steps above: the rounds change how the rows are
+read, not what is fitted.
+
+A config with `data.format: draws` reads a draws folder
+([Inputs](inputs.md#impact-region-datasets-on-every-draw)). Its tasks are the
+climate models of each scenario: a task reads the leaves of its climate model
+one after the other from the projection files and hands them to DuckDB with
+their temperature, income and population. No table of rows is written. A
+config that reads a table can take the sums backend too: its table is one
+task.
+
+```bash
+# The whole fit, with 32 processes that map tasks at the same time
+flexdamage-rounds run config.yaml --run-dir /path/to/run --workers 32
+
+# Rounds a and b and the map of round c, which fits that differ only in their
+# constraints can share
+flexdamage-rounds sums config.yaml --run-dir /path/to/run --workers 32
+
+# One map or one reduce, as a job of an array would run it
+flexdamage-rounds map config.yaml --run-dir /path/to/run --round a --task rcp45__CCSM4
+flexdamage-rounds reduce config.yaml --run-dir /path/to/run --round a
+```
+
+`scripts/run.py` runs such a config as any other, with one worker and in a
+temporary run folder.
+
+The run folder holds, for each round, the partial of every task with its
+record, the reduced tables and `result.json`. A round whose result is there
+with the same settings is not run again, nor is the map of a task whose
+partial is there and whose files did not change, so a run that stopped goes on
+from where it was. The reduce stops when a partial is missing, when the files
+of a task changed between two rounds, or when the rounds do not count the same
+rows. Rounds a and b and the map of round c do not depend on the constraints,
+so fits that differ only in their constraints can share them in one run
+folder, each with its own folder for the reduce of round c and for round d.
+
+One node holds a dataset. Each worker has its threads and its share of the
+memory, and fewer workers run when the memory cannot give each 4 GB. With 33
+workers on 64 CPUs a dataset of 12 to 17 billion rows takes 11 to 19 minutes
+and 115 to 160 GB at its peak, and a dataset of energy, which has no batches,
+less than 2 minutes.
 
 ## Configuration
 
