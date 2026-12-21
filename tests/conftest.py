@@ -247,6 +247,9 @@ MORTALITY_FILES = [
 ]
 COSTS_END_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
 COSTS_UNLABELLED = ("batch0", "rcp85", "CCSM4", "low", "SSP3")
+CROP_FILES = ["corn-160221.nc4", "corn-160221-histclim.nc4"]
+CROP_LACKS_FILE = ("batch1", "rcp85", "inmcm4", "low", "SSP3")
+CROP_ENDS_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
 VALUED_DIMS = ("gcm", "batch", "ssp", "rcp", "model", "year", "region", "scaling", "valuation")
 VALUED_VARIABLES = ["monetized_deaths", "monetized_histclim_deaths", "monetized_costs"]
 
@@ -417,3 +420,55 @@ def mortality_valued_store(projection_store) -> dict:
             zarr_format=2, encoding={name: {"chunks": chunks} for name in VALUED_VARIABLES},
         )
     return {**projection_store, "store": folder}
+
+
+@pytest.fixture
+def crop_store(projection_store) -> dict:
+    """
+    The projection tree of a crop beside the temperature file, income store and weights tables.
+
+    48 leaves of two files named after the crop and the number of its run; the first leaf
+    has the pair aggregated by the projection beside them. Under rcp85 the tree has CanESM2
+    in place of the surrogate and no ACCESS1-0, which the weights table lists with the
+    weight of CanESM2. One leaf lacks its historical file and one has a file that ends in
+    2019.
+    """
+    rng = np.random.default_rng(31)
+    store = projection_store["store"].parent / "corn-2025_1pct_winsorization" / "montecarlo"
+    models = {
+        "rcp45": ("CCSM4", "inmcm4", "surrogate_GFDL-CM3_89"),
+        "rcp85": ("CCSM4", "inmcm4", "CanESM2"),
+    }
+    leaves = [
+        (batch, rcp, gcm, iam, ssp)
+        for batch in ("batch0", "batch1")
+        for rcp in ("rcp45", "rcp85")
+        for gcm in models[rcp]
+        for iam in ("high", "low")
+        for ssp in ("SSP2", "SSP3")
+    ]
+    for leaf in leaves:
+        folder = store.joinpath(*leaf)
+        folder.mkdir(parents=True)
+        names = list(CROP_FILES)
+        if leaf == leaves[0]:
+            names += ["corn-160221-aggregated.nc4", "corn-160221-histclim-aggregated.nc4"]
+        for name in names:
+            if leaf == CROP_LACKS_FILE and name == CROP_FILES[1]:
+                continue
+            ends_early = leaf == CROP_ENDS_EARLY and name == CROP_FILES[0]
+            years = range(2008, 2020) if ends_early else range(2008, 2022)
+            write_leaf_file(folder / name, ["rebased"], years, STORE_REGIONS, rng, scale=0.1)
+
+    climate = pd.read_csv(projection_store["climate"])
+    rows = [
+        {"year": year, "anomaly": 0.6 + 0.04 * (year - 1999) + 0.01 * rng.normal(),
+         "gcm": "CanESM2", "scenario": "rcp85"}
+        for year in range(1999, 2022)
+    ]
+    pd.concat([climate, pd.DataFrame(rows)], ignore_index=True).to_csv(
+        projection_store["climate"], index=False
+    )
+    table = projection_store["weights"] / "rcp85_2090_SMME_edited_for_April_2016.tsv"
+    table.write_bytes(table.read_bytes() + b"0.2\taccess1-0\t0.03\r0.3\tcanesm2\t0.03\r")
+    return {**projection_store, "store": store, "leaves": leaves}

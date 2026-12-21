@@ -121,7 +121,8 @@ def _of_sector(module, name: str, *args):
     Return what a sector gives for a store that is not a tree of leaf folders, or None.
 
     A sector module may define list_leaves(store, layer), leaf_regions(leaf, layer) and
-    leaf_files(leaf, layer). Each returns None for a layer whose leaves are folders.
+    leaf_files(leaf, layer). Each returns None for a layer whose leaves are folders. It
+    may also define store_files(store, layer), for files named after the store.
     """
     function = getattr(module, name, None)
     return function(*args) if function else None
@@ -202,9 +203,10 @@ def build_ir_draws(
     out.mkdir(parents=True, exist_ok=True)
 
     # The leaves, and which of them hold every year of their files
+    files = list(_of_sector(module, "store_files", store, layer) or module.FILES[layer])
     leaves = _of_sector(module, "list_leaves", store, layer)
     if leaves is None:
-        leaves = list_leaves(store, module.FILES[layer])
+        leaves = list_leaves(store, files)
     if leaves.empty:
         raise ValueError(f"No leaf under {store}")
     scenarios = getattr(module, "SCENARIOS", {})
@@ -237,6 +239,10 @@ def build_ir_draws(
         for rcp, names in with_leaves.items()
         for gcm, weight in read_model_weights(weights, rcp, sorted(names), absent_as_zero).items()
     }
+    # A sector may lay its own weights over those of the tables
+    own_weights = getattr(module, "MODEL_WEIGHTS", {})
+    for rcp, gcm in weight_of:
+        weight_of[rcp, gcm] = own_weights.get(rcp, {}).get(gcm.lower(), weight_of[rcp, gcm])
     leaves["weight"] = [weight_of.get(key, np.nan) for key in zip(leaves["rcp"], leaves["gcm"])]
     leaves["group"] = leaves["rcp"] + "__" + leaves["gcm"]
     leaves["usable"] = leaves["reason"].isna()
@@ -251,7 +257,7 @@ def build_ir_draws(
     # The regions, in the order of the arrays of a leaf
     regions = _of_sector(module, "leaf_regions", used["leaf"].iloc[0], layer)
     if regions is None:
-        regions = read_leaf(Path(used["leaf"].iloc[0]) / module.FILES[layer][0], [], [first])[0]
+        regions = read_leaf(Path(used["leaf"].iloc[0]) / files[0], [], [first])[0]
     region_table = pd.DataFrame({
         "position": np.arange(len(regions), dtype="int32"),
         "region": regions,
@@ -300,7 +306,7 @@ def build_ir_draws(
         "years": [first, last],
         "temperature_reference_period": list(REFERENCE_PERIOD),
         "store": str(store),
-        "files": list(module.FILES[layer]),
+        "files": files,
         "leaves": int(len(leaves)),
         "leaves_used": int(len(used)),
         "leaves_not_used": leaves.loc[~leaves["usable"], "reason"].value_counts().to_dict(),
@@ -318,6 +324,8 @@ def build_ir_draws(
         },
         "builder": {"flexdamage": __version__},
     }
+    if own_weights:
+        entry["sources"]["weights_of_sector"] = own_weights
     (out / "draws.json").write_text(json.dumps(entry, indent=2))
     logger.info(
         f"Draws folder {out}: {entry['leaves_used']} of {entry['leaves']} leaves in "
