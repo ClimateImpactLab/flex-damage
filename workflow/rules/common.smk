@@ -90,15 +90,22 @@ def cpus(rule):
 
 # The Python that runs the commands: the one of the config, or the one that runs Snakemake
 PYTHON = str(config.get("python") or sys.executable)
-STEP = (
-    f"{shlex.quote(PYTHON)} {shlex.quote(str(SCRIPTS / 'step.py'))} "
-    "--log {log:q} --attempt {resources.tries} --cpus {threads} -- "
-)
+def step(workers=False):
+    """Return the start of the command of a rule: the job wrapper, told the workers of the rule if it has them."""
+    return (
+        f"{shlex.quote(PYTHON)} {shlex.quote(str(SCRIPTS / 'step.py'))} "
+        "--log {log:q} --attempt {resources.tries} --cpus {threads} "
+        + ("--workers {params.workers} " if workers else "")
+        + "-- "
+    )
 
 
-def script(name):
+STEP = step()
+
+
+def script(name, workers=False):
     """Return the start of the command of a script of the workflow, run as one step."""
-    return STEP + f"{shlex.quote(PYTHON)} {shlex.quote(str(SCRIPTS / name))} "
+    return step(workers) + f"{shlex.quote(PYTHON)} {shlex.quote(str(SCRIPTS / name))} "
 
 
 def commit():

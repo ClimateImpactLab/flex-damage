@@ -1,5 +1,8 @@
 # The fits: one variant of each config per run, then the fit.
 #
+# A fit that reads a draws folder maps its tasks with the workers of its request, in a run folder
+# of its own beside its record, so that a job submitted again goes on from its last round.
+#
 # A dataset fitted on every draw takes its gamma from the same dataset fitted on means in the same
 # run, so its variant waits for that fit. Two fits of one gamma can differ in their last digits, and
 # a parameters folder must hold one gamma for a dataset on means and on draws.
@@ -65,8 +68,18 @@ rule fit:
     params:
         inputs=INPUTS,
         commit=COMMIT,
+        # not more than the CPUs the job got, which are fewer than its request on a laptop
+        workers=lambda wildcards, threads: min(
+            release.request(RESOURCES, "fit", dataset_of(wildcards))["workers"], threads
+        ),
+        rounds=lambda wildcards, output: (
+            "--run-dir " + shlex.quote(str(Path(output[0]).parent / "rounds"))
+            if dataset_of(wildcards)["folder"]
+            else ""
+        ),
+        keep="--keep-rounds" if release.as_flag(config.get("keep_rounds")) else "",
     shell:
-        script("fit.py")
+        script("fit.py", workers=True)
         + "--variant {input.variant:q} --run {wildcards.run} --inputs {params.inputs:q} --entry {input.entry:q} "
         "--record {output:q} --cpus {threads} --memory-mb {resources.mem_mb} --attempt {resources.tries} "
-        "--commit={params.commit}"
+        "--workers {params.workers} {params.rounds} {params.keep} --commit={params.commit}"

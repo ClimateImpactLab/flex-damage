@@ -447,6 +447,44 @@ class TestDrawsFolder:
 
         assert of_folder == ["build_draws", "hash_input"]
 
+    def fit(self, projection_store, tmp_path, *more):
+        """Build the folder, write the variant of labor combined on every draw and fit it."""
+        inputs, folder = tmp_path / "inputs", tmp_path / "fit"
+        assert self.build(projection_store, inputs / self.SOURCE)[0] == 0
+        config = yaml.safe_load((CONFIGS / "labor" / "combined.yaml").read_text())
+        config["run"]["name"] = "labor_combined_draws"
+        config["sector"]["subsector"] = "combined_draws"
+        config["data"].update(source=self.SOURCE, format="draws", collapse_mc=False)
+        config["estimation"]["gamma"].update(backend="sums", fixed=-0.2)
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
+        code, text = script(
+            "variant.py", "--config", tmp_path / "config.yaml", "--run", "unconstrained", "--preset", "none",
+            "--version", "2.1.0", "--inputs", inputs, "--folder", folder, "--out", tmp_path / "variant.yaml",
+        )
+        assert code == 0, text
+        code, text = script(
+            "fit.py", "--variant", tmp_path / "variant.yaml", "--run", "unconstrained", "--inputs", inputs,
+            "--record", folder / "fit.json", "--cpus", 2, "--workers", 2, "--run-dir", folder / "rounds", *more,
+        )
+        assert code == 0, text
+        return folder, json.loads((folder / "fit.json").read_text())
+
+    def test_fit_runs_its_workers_in_a_run_folder(self, projection_store, tmp_path):
+        """Test that a fit of a draws folder runs with its workers and removes its run folder."""
+        folder, record = self.fit(projection_store, tmp_path)
+
+        assert record["workers"] == 2 and record["gamma"] == -0.2
+        assert 0 < record["regions"] <= 6 and record["rows"] > 0
+        assert set(record["seconds_by_step"]) >= {"gamma", "regional"}
+        assert (folder / "labor__combined_draws__physical__regional_parameters.csv").exists()
+        assert not (folder / "rounds").exists()
+
+    def test_run_folder_is_kept_when_asked(self, projection_store, tmp_path):
+        """Test that the run folder of a fit stays, with its rounds, when it is asked kept."""
+        folder, _ = self.fit(projection_store, tmp_path, "--keep-rounds")
+
+        assert {"a", "b", "c", "d"} <= {path.name for path in (folder / "rounds").iterdir()}
+
     def test_folder_without_a_file_stops(self, tmp_path, configs):
         """Test that a folder that lacks one of its files has no entry."""
         folder = tmp_path / "inputs" / self.SOURCE
@@ -657,6 +695,18 @@ class TestStep:
 
         assert threads == "3"
         assert not Path(folder).exists()
+
+
+    def test_threads_are_the_cpus_over_the_workers(self, tmp_path):
+        """Test that a command with workers gets the CPUs of the job over them as its thread count."""
+        code = "import os; print('threads', os.environ['OMP_NUM_THREADS'], os.environ['NUMBA_NUM_THREADS'])"
+        log = tmp_path / "job.log"
+        step.run(log, 1, 8, [sys.executable, "-c", code], workers=4)
+        step.run(log, 1, 2, [sys.executable, "-c", code], workers=4)
+        text = log.read_text()
+
+        assert "threads 2 2" in text and "threads 1 1" in text
+        assert ", 4 workers" in text
 
 
 class TestFinalize:

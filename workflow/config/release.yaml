@@ -71,6 +71,10 @@ build:
     valued:
       prices: /project/cil/gcp/social/baselines/energy/IEA_Price_FIN_Clean_gr014_GLOBAL_COMPILE.dta
 
+# A fit that reads a draws folder keeps its rounds in a run folder beside its
+# record while it runs, and removes it when it has ended well. true keeps it
+keep_rounds: false
+
 # The parameters of the earlier release the new ones are set beside. The
 # largest difference of every quantity is always written. The tolerances say
 # which datasets are listed as different, and with strict the step fails then.
