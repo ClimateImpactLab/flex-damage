@@ -12,6 +12,8 @@ work: test-release/work
 
 sectors: [energy]
 subsectors: [total]
+# a draws folder is built from a projection store, so it cannot be made up
+formats: [table]
 
 inputs:
   reference:

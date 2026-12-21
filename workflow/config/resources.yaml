@@ -14,13 +14,19 @@ retry:
   memory_factor: 1.5
 
 # The request of each rule. The entries of a rule are read in order, and a
-# later entry that matches replaces the fields it sets.
+# later entry that matches replaces the fields it sets. workers is how many
+# processes of the job read the input at the same time, one when not given.
 rules:
   fit:
     # by impact region on means: the largest single process held 32 GB
     # (mortality physical), the gamma step took 2.3 to 5.2 hours on one core
     - {cpus: 4, mem_gb: 64, hours: 14}
     - {where: {sector: agriculture_value, resolution: ir, sample: means}, hours: 30}
+    # by impact region on every draw, read from the projection store by a pool
+    # of workers on one node. With 33 workers the 23 datasets took 93 to 1141
+    # seconds (mortality physical) and the job reached 80 to 159 GB (mortality
+    # valued), the main process 36 to 71 GB
+    - {where: {resolution: ir, sample: draws}, cpus: 64, mem_gb: 240, hours: 1, workers: 33}
     # by country on means a fit is under a minute
     - {where: {resolution: country, sample: means}, cpus: 2, mem_gb: 8, hours: 1}
     # by country on every draw: the requests of release 2.0.0, where the
@@ -34,6 +40,9 @@ rules:
     - {where: {resolution: country, sample: draws, sector: agriculture, subsector: [wheat_spring, wheat_winter]}, mem_gb: 80, hours: 2}
     - {where: {resolution: country, sample: draws, sector: energy}, cpus: 4, mem_gb: 16, hours: 0.5}
   link_input: {cpus: 1, mem_gb: 4, hours: 0.5}
+  # a draws folder: the leaves of a projection store are listed and checked.
+  # With this request the folders of the release took 9 to 69 seconds
+  build_draws: {cpus: 32, mem_gb: 32, hours: 1}
   hash_input: {cpus: 2, mem_gb: 8, hours: 1}
   manifest: {cpus: 1, mem_gb: 4, hours: 0.5}
   finalize: {cpus: 2, mem_gb: 8, hours: 1}

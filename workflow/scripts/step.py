@@ -7,7 +7,9 @@ rule a header for each attempt (the node, the Slurm job, the partition, the
 CPUs and the memory), sends the temporary files of the command to a folder
 under TMPDIR that it removes at the end, sets the thread counts from the CPUs
 of the job, and closes the log with the exit code, the seconds and the peak
-memory of the largest single process.
+memory of the largest single process. A command that runs several workers
+gets the CPUs of the job over its workers as its thread counts, so that the
+workers together ask for the CPUs of the job and not that many each.
 
 The command does not get the variables of the shell that launched the
 workflow which change the libraries a program loads (NOT_INHERITED): a job
@@ -26,7 +28,7 @@ killed for its memory, so this script tells the failures apart:
 
 The first attempt removes <log>.stop, so a job asked again by hand runs.
 
-Usage: step.py --log LOG [--attempt N] [--cpus N] -- COMMAND [ARG ...]
+Usage: step.py --log LOG [--attempt N] [--cpus N] [--workers N] -- COMMAND [ARG ...]
 Exit: the exit code of the command, 128 plus the signal that ended it, or 1
 when an earlier attempt said not to run again.
 """
@@ -68,16 +70,18 @@ def left_out(environ=None):
     return [name for name in NOT_INHERITED if environ.get(name)]
 
 
-def job_environment(cpus, tmp):
+def job_environment(cpus, tmp, workers=1):
     """
     Return the environment of the command: the one of this process without the
-    variables of NOT_INHERITED, with its temporary folder and its thread counts.
+    variables of NOT_INHERITED, with its temporary folder and its thread counts,
+    the CPUs of the job over the workers of the command.
     """
     env = {name: value for name, value in os.environ.items() if name not in NOT_INHERITED}
+    threads = max(1, cpus // max(1, workers))
     env.update(
         TMPDIR=str(tmp),
-        OMP_NUM_THREADS=str(cpus),
-        NUMBA_NUM_THREADS=str(cpus),
+        OMP_NUM_THREADS=str(threads),
+        NUMBA_NUM_THREADS=str(threads),
         NUMBA_CACHE_DIR=str(Path(tmp) / "numba"),
         MPLCONFIGDIR=str(Path(tmp) / "matplotlib"),
         HDF5_USE_FILE_LOCKING="FALSE",
@@ -86,7 +90,7 @@ def job_environment(cpus, tmp):
     return env
 
 
-def run(log, attempt, cpus, command):
+def run(log, attempt, cpus, command, workers=1):
     """Run the command once and return the exit code of this script."""
     log = Path(log)
     mark = Path(str(log) + ".stop")
@@ -102,6 +106,7 @@ def run(log, attempt, cpus, command):
             f"job {os.environ.get('SLURM_JOB_ID', 'none')}, "
             f"partition {os.environ.get('SLURM_JOB_PARTITION', 'none')}, {cpus} CPUs, "
             f"memory {os.environ.get('SLURM_MEM_PER_NODE', 'not given')} MB"
+            + (f", {workers} workers" if workers > 1 else "")
         )
         if attempt > 1 and mark.exists():
             say(f"== not run again: {mark.read_text().strip()}")
@@ -114,7 +119,7 @@ def run(log, attempt, cpus, command):
             say("== not passed on to the command: " + ", ".join(left_out()))
         start, started = out.tell(), time.time()
         child = subprocess.Popen(
-            command, stdout=out, stderr=subprocess.STDOUT, env=job_environment(cpus, tmp)
+            command, stdout=out, stderr=subprocess.STDOUT, env=job_environment(cpus, tmp, workers)
         )
         ended_by = []
 
@@ -168,12 +173,13 @@ def main():
     parser.add_argument("--log", required=True, help="Log of the rule, added to")
     parser.add_argument("--attempt", type=int, default=1, help="Attempt of the job, from 1")
     parser.add_argument("--cpus", type=int, default=1, help="CPUs of the job")
+    parser.add_argument("--workers", type=int, default=1, help="Workers the command runs")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- and the command")
     args = parser.parse_args()
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("no command after --")
-    return run(args.log, args.attempt, args.cpus, command)
+    return run(args.log, args.attempt, args.cpus, command, args.workers)
 
 
 if __name__ == "__main__":
