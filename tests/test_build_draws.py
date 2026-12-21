@@ -137,9 +137,9 @@ class TestDrawsFolder:
         not_used = {key for key, usable in zip(keys, leaves["usable"]) if not usable}
         assert not_used == {LACKS_FILE, ENDS_EARLY, NO_SERIES}
         assert (leaves["group"] == leaves["rcp"] + "__" + leaves["gcm"]).all()
-        weights = leaves.groupby("gcm")["weight"].unique().apply(list).to_dict()
-        assert weights == {"CCSM4": [0.5], "inmcm4": [0.3], "surrogate_GFDL-CM3_89": [0.1],
-                           "MIROC5": [0.1]}
+        weights = leaves.dropna(subset=["weight"]).groupby("gcm")["weight"].unique().apply(list).to_dict()
+        assert weights == {"CCSM4": [0.5], "inmcm4": [0.3], "surrogate_GFDL-CM3_89": [0.1]}
+        assert leaves.loc[leaves["gcm"] == "MIROC5", "weight"].isna().all()
         assert leaves.loc[leaves["usable"], "group"].nunique() == 6
         # A model with one leaf left in a scenario keeps its weight, with two it is shared
         by_key = dict(zip(keys, leaves["leaf_weight"]))
@@ -181,15 +181,20 @@ class TestDrawsFolder:
         assert regions["country"].tolist() == ["AAA", "AAA", "AAA", "BBB", "BBB", "CCC"]
 
     def test_model_without_a_weight(self, projection_store, temp_dir):
-        """Test that a climate model the weights tables do not list stops the build."""
+        """Test that a climate model with leaves to use and no weight stops the build."""
         table = projection_store["weights"] / "rcp45_2090_SMME_edited_for_April_2016.tsv"
         table.write_bytes(table.read_bytes().replace(b"0.9\tmiroc5\t0.1\r", b""))
 
-        with pytest.raises(ValueError, match="no weight for 1 climate models.*MIROC5"):
+        # MIROC5 has no leaf to use, so it needs no weight
+        assert build(projection_store, temp_dir / "draws")["leaves_used"] == 46
+        table.write_bytes(table.read_bytes().replace(b"0.6\tinmcm4*\t0.3\r", b""))
+        with pytest.raises(ValueError, match="no weight for 1 climate models.*inmcm4"):
             build(projection_store, temp_dir / "draws")
         entry = build(projection_store, temp_dir / "draws", absent_as_zero=True)
 
-        assert entry["leaves_used"] == 46
+        leaves = pd.read_parquet(temp_dir / "draws" / "leaves.parquet")
+        without = leaves[(leaves["rcp"] == "rcp45") & (leaves["gcm"] == "inmcm4")]
+        assert entry["leaves_used"] == 46 and (without["weight"] == 0).all()
 
     def test_command_writes_the_path_it_is_told(self, projection_store, temp_dir):
         """Test the command: the folder is the path given, with no date in a name."""

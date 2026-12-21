@@ -10,7 +10,8 @@ leaves to read and holds what else a row needs:
                          its group (the leaves of one rcp and climate model
                          share their temperature, and are read as one task),
                          whether it is used and why not, the weight of its
-                         climate model, and its own weight: that of its model
+                         climate model (missing if no leaf of the model is
+                         used), and its own weight: that of its model
                          over the leaves of the model in its scenario (rcp, ssp
                          and iam), so that a model keeps its weight however
                          many batches it has
@@ -229,12 +230,14 @@ def build_ir_draws(
     with_series = set(zip(temperature["rcp"], temperature["gcm"]))
     no_series = [(rcp, gcm) not in with_series for rcp, gcm in zip(leaves["rcp"], leaves["gcm"])]
     leaves.loc[np.array(no_series) & leaves["reason"].isna(), "reason"] = "no temperature series"
+    # A climate model needs a weight only if one of its leaves can be used
+    with_leaves = leaves[leaves["reason"].isna()].groupby("rcp")["gcm"].unique()
     weight_of = {
         (rcp, gcm): weight
-        for rcp, names in models.items()
-        for gcm, weight in read_model_weights(weights, rcp, names, absent_as_zero).items()
+        for rcp, names in with_leaves.items()
+        for gcm, weight in read_model_weights(weights, rcp, sorted(names), absent_as_zero).items()
     }
-    leaves["weight"] = [weight_of[rcp, gcm] for rcp, gcm in zip(leaves["rcp"], leaves["gcm"])]
+    leaves["weight"] = [weight_of.get(key, np.nan) for key in zip(leaves["rcp"], leaves["gcm"])]
     leaves["group"] = leaves["rcp"] + "__" + leaves["gcm"]
     leaves["usable"] = leaves["reason"].isna()
     # A climate model keeps its weight however many leaves it has in a scenario
