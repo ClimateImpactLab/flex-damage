@@ -14,7 +14,9 @@ leaves to read and holds what else a row needs:
                          used), and its own weight: that of its model
                          over the leaves of the model in its scenario (rcp, ssp
                          and iam), so that a model keeps its weight however
-                         many batches it has
+                         many batches it has. The build stops if a model
+                         with a weight has no leaf to use in a scenario: the
+                         weights of a scenario add up to those of its table
     temperature.parquet  rcp, gcm, year, the temperature anomaly as the
                          temperature file has it and on the reference period
     economics.parquet    ssp, iam, year, region, gdppc and pop, on the regions
@@ -63,6 +65,7 @@ from .covariates import (
     read_climate,
     read_income,
     read_model_weights,
+    read_weights_table,
     temperature_table,
 )
 from .leaves import read_leaf
@@ -253,6 +256,36 @@ def build_ir_draws(
     if used.empty:
         first_reason = leaves["reason"].iloc[0]
         raise ValueError(f"No leaf under {store} can be used, the first: {first_reason}")
+
+    # A climate model with a weight must have a leaf to use in every scenario of the store.
+    # Its weight is not shared among the others
+    tables = {}
+    for rcp in sorted(leaves.loc[in_scenarios, "rcp"].unique()):
+        own = own_weights.get(rcp, {})
+        table = read_weights_table(weights, rcp)
+        tables[rcp] = {gcm: own.get(gcm, weight) for gcm, weight in table.items()}
+    lacking = []
+    scenarios_of_store = leaves[in_scenarios].groupby(["rcp", "ssp", "iam"])
+    for (rcp, ssp, iam), rows in scenarios_of_store:
+        names = rows["gcm"].str.lower()
+        with_leaf = set(names[rows["usable"]])
+        for gcm, weight in sorted(tables[rcp].items()):
+            if weight > 0 and gcm not in with_leaf:
+                reasons = rows.loc[names == gcm, "reason"]
+                said = "no leaf"
+                if len(reasons):
+                    said = f"{len(reasons)} leaves, the first: {reasons.iloc[0]}"
+                lacking.append((f"{rcp} {ssp} {iam}", f"{gcm} (weight {weight:g}, {said})"))
+    if lacking:
+        n_scenarios = len({scenario for scenario, _ in lacking})
+        lines = [f"  {scenario}: {model}" for scenario, model in lacking[:12]]
+        if len(lacking) > len(lines):
+            lines.append(f"  and {len(lacking) - len(lines)} more")
+        raise ValueError(
+            f"In {n_scenarios} of the {scenarios_of_store.ngroups} scenarios of {store} a climate "
+            "model with a weight has no leaf that can be used. Its weight is not shared among "
+            "the other models, so the build stops:\n" + "\n".join(lines)
+        )
 
     # The regions, in the order of the arrays of a leaf
     regions = _of_sector(module, "leaf_regions", used["leaf"].iloc[0], layer)

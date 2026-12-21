@@ -183,7 +183,6 @@ class TestDrawsFolder:
     def test_model_without_a_weight(self, projection_store, temp_dir):
         """Test that a climate model with leaves to use and no weight stops the build."""
         table = projection_store["weights"] / "rcp45_2090_SMME_edited_for_April_2016.tsv"
-        table.write_bytes(table.read_bytes().replace(b"0.9\tmiroc5\t0.1\r", b""))
 
         # MIROC5 has no leaf to use, so it needs no weight
         assert build(projection_store, temp_dir / "draws")["leaves_used"] == 46
@@ -195,6 +194,35 @@ class TestDrawsFolder:
         leaves = pd.read_parquet(temp_dir / "draws" / "leaves.parquet")
         without = leaves[(leaves["rcp"] == "rcp45") & (leaves["gcm"] == "inmcm4")]
         assert entry["leaves_used"] == 46 and (without["weight"] == 0).all()
+
+    def test_weighted_model_without_a_leaf(self, projection_store, temp_dir):
+        """Test that a climate model with a weight and no leaf to use in a scenario stops the build."""
+        table = projection_store["weights"] / "rcp45_2090_SMME_edited_for_April_2016.tsv"
+        listed = table.read_bytes()
+
+        # A model of the table whose one leaf has no temperature series: no leaf in any scenario
+        table.write_bytes(listed + b"0.9\tmiroc5\t0.1\r")
+        said = (
+            r"In 4 of the 8 scenarios of .* a climate model with a weight has no leaf that can "
+            r"be used.*the build stops:\n"
+            r"  rcp45 SSP2 high: miroc5 \(weight 0.1, 1 leaves, the first: no temperature series\)\n"
+            r"  rcp45 SSP2 low: miroc5 \(weight 0.1, no leaf\)\n"
+        )
+        with pytest.raises(ValueError, match=said):
+            build(projection_store, temp_dir / "draws")
+        # With the weight 0 it takes nothing from the others
+        table.write_bytes(listed + b"0.9\tmiroc5\t0\r")
+        assert build(projection_store, temp_dir / "draws")["leaves_used"] == 46
+
+        # A model that loses its last leaf in one scenario
+        table.write_bytes(listed)
+        (projection_store["store"].joinpath("batch0", *LACKS_FILE[1:]) / LABOR_FILES[1]).unlink()
+        said = (
+            r"In 1 of the 8 scenarios.*\n  rcp85 SSP3 low: inmcm4 "
+            rf"\(weight 0.3, 2 leaves, the first: no {LABOR_FILES[1]}\)$"
+        )
+        with pytest.raises(ValueError, match=said):
+            build(projection_store, temp_dir / "draws")
 
     def test_command_writes_the_path_it_is_told(self, projection_store, temp_dir):
         """Test the command: the folder is the path given, with no date in a name."""

@@ -323,7 +323,7 @@ def projection_store(temp_dir) -> dict:
     weights.mkdir()
     for rcp, hot in [("rcp45", "pattern27_89.000*"), ("rcp85", "pattern28_89.000*")]:
         lines = ["quantile\tmodel\tweight", f"0.1\t{hot}\t0.1", "0.4\tccsm4\t0.5",
-                 "0.6\tinmcm4*\t0.3", "0.9\tmiroc5\t0.1"]
+                 "0.6\tinmcm4*\t0.3"]
         table = weights / f"{rcp}_2090_SMME_edited_for_April_2016.tsv"
         table.write_bytes(("\r".join(lines) + "\r").encode())
 
@@ -430,8 +430,8 @@ def crop_store(projection_store) -> dict:
     48 leaves of two files named after the crop and the number of its run; the first leaf
     has the pair aggregated by the projection beside them. Under rcp85 the tree has CanESM2
     in place of the surrogate and no ACCESS1-0, which the weights table lists with the
-    weight of CanESM2. One leaf lacks its historical file and one has a file that ends in
-    2019.
+    weight of CanESM2 and without the surrogate. One leaf lacks its historical file and one
+    has a file that ends in 2019.
     """
     rng = np.random.default_rng(31)
     store = projection_store["store"].parent / "corn-2025_1pct_winsorization" / "montecarlo"
@@ -470,5 +470,6 @@ def crop_store(projection_store) -> dict:
         projection_store["climate"], index=False
     )
     table = projection_store["weights"] / "rcp85_2090_SMME_edited_for_April_2016.tsv"
-    table.write_bytes(table.read_bytes() + b"0.2\taccess1-0\t0.03\r0.3\tcanesm2\t0.03\r")
+    listed = table.read_bytes().replace(b"0.1\tpattern28_89.000*\t0.1\r", b"")
+    table.write_bytes(listed + b"0.2\taccess1-0\t0.03\r0.3\tcanesm2\t0.03\r")
     return {**projection_store, "store": store, "leaves": leaves}

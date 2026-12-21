@@ -15,6 +15,7 @@ from flexdamage.build.covariates import (
     read_climate,
     read_income,
     read_model_weights,
+    read_weights_table,
     temperature_series,
     temperature_table,
     weighted_temperature,
@@ -172,6 +173,10 @@ class TestModelWeights:
 
         assert rcp45 == {"surrogate_GFDL-CM3_89": 0.05, "CCSM4": 0.6, "inmcm4": 0.3}
         assert rcp85 == {"surrogate_GFDL-CM3_89": 0.1, "CCSM4": 0.5, "inmcm4": 0.4}
+        # The whole table, by the names of the trees in lower case
+        assert read_weights_table(weights_folder, "rcp45") == {
+            "surrogate_gfdl-cm3_89": 0.05, "ccsm4": 0.6, "inmcm4": 0.3, "miroc5": 0.05,
+        }
 
     def test_model_without_a_weight(self, weights_folder):
         """Test that a model the table does not list stops the read, or takes the weight 0."""

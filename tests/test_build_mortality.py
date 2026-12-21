@@ -248,10 +248,6 @@ class TestMortalityValued:
 
     def test_member_without_values_needs_no_weight(self, mortality_valued_store, temp_dir):
         """Test that a climate model the stores hold no value for needs no weight."""
-        for rcp in ("rcp45", "rcp85"):
-            table = mortality_valued_store["weights"] / f"{rcp}_2090_SMME_edited_for_April_2016.tsv"
-            table.write_bytes(table.read_bytes().replace(b"0.9\tmiroc5\t0.1\r", b""))
-
         entry = build(mortality_valued_store, temp_dir / "draws", layer="valued")
 
         leaves = pd.read_parquet(temp_dir / "draws" / "leaves.parquet")

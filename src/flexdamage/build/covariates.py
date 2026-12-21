@@ -206,6 +206,42 @@ def weighted_temperature(
     return weighted[0], weighted[1], used
 
 
+def read_weights_table(folder: Union[str, Path], rcp: str) -> Dict[str, float]:
+    """
+    Read the SMME weights table of a scenario: the weight of every climate model it lists.
+
+    The table names a model in lower case, with a star or a suffix after an
+    underscore, and a surrogate by its pattern number. A model listed more than
+    once takes its last weight.
+
+    Parameters
+    ----------
+    folder : str or Path
+        Folder of the weights tables.
+    rcp : str
+        Scenario, which names the table.
+
+    Returns
+    -------
+    dict
+        Weight of each climate model of the table, by its name in the projection
+        trees in lower case.
+    """
+    path = Path(folder) / WEIGHTS_FILE.format(rcp=rcp)
+    with open(path, newline="") as f:
+        rows = [row for row in csv.reader(f, delimiter="\t") if any(cell.strip() for cell in row)]
+    head = [cell.strip().lower() for cell in rows[0]]
+    if {"model", "weight"} <= set(head):
+        i_model, i_weight = head.index("model"), head.index("weight")
+    else:
+        i_model, i_weight = 1, 2
+    table = {}
+    for row in rows[1:]:
+        key = row[i_model].split("_")[0].strip().strip("*").lower()
+        table[SURROGATE_PATTERNS.get(rcp, {}).get(key, key).lower()] = float(row[i_weight])
+    return table
+
+
 def read_model_weights(
     folder: Union[str, Path],
     rcp: str,
@@ -214,10 +250,6 @@ def read_model_weights(
 ) -> Dict[str, float]:
     """
     Read the weight of each climate model of a scenario from its SMME weights table.
-
-    The table names a model in lower case, with a star or a suffix after an
-    underscore, and a surrogate by its pattern number. A model listed more than
-    once takes its last weight.
 
     Parameters
     ----------
@@ -235,27 +267,11 @@ def read_model_weights(
     dict
         Weight of each of the models.
     """
-    path = Path(folder) / WEIGHTS_FILE.format(rcp=rcp)
-    with open(path, newline="") as f:
-        rows = [row for row in csv.reader(f, delimiter="\t") if any(cell.strip() for cell in row)]
-    head = [cell.strip().lower() for cell in rows[0]]
-    if {"model", "weight"} <= set(head):
-        i_model, i_weight = head.index("model"), head.index("weight")
-    else:
-        i_model, i_weight = 1, 2
-    table = {}
-    for row in rows[1:]:
-        key = row[i_model].split("_")[0].strip().strip("*").lower()
-        table[key] = float(row[i_weight])
-
-    names = {model.lower(): model for model in models}
-    weights = {}
-    for key, weight in table.items():
-        name = SURROGATE_PATTERNS.get(rcp, {}).get(key, key).lower()
-        if name in names:
-            weights[names[name]] = weight
+    table = read_weights_table(folder, rcp)
+    weights = {model: table[model.lower()] for model in models if model.lower() in table}
     missing = sorted(model for model in models if model not in weights)
     if missing and not absent_as_zero:
+        path = Path(folder) / WEIGHTS_FILE.format(rcp=rcp)
         raise ValueError(f"{path} has no weight for {len(missing)} climate models: {missing}")
     weights.update({model: 0.0 for model in missing})
     return weights
