@@ -6,7 +6,7 @@
 #
 # The two places are relative to the folder the command is given from.
 
-version: 2.0.0
+version: 2.1.0
 place: test-release/place
 work: test-release/work
 
