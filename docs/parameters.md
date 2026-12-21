@@ -21,14 +21,14 @@ the uncertainty of gamma, draw one of the 19 rows with equal weight.
 The damage of a region at a warming $T$ and an income $Y$ is
 $(\alpha T + \beta T^2) Y^{\gamma}$, in the units of its sector
 ([Units & sources](units.md)). In release 2.0.0, $T$ is the warming in degrees C
-relative to 2001 to 2010, and $Y$ is GDP per person.
+relative to 2001 to 2010, and $Y$ is GDP per person in 2019 USD PPP.
 
 ```python
 import pandas as pd
 
 p = pd.read_csv("flexdamage-parameters-v2.0.0/mortality/physical/ir/allcause/regional_parameters.csv")
 row = p[(p.region == "USA.14.608") & (p["quantile"].round(2) == 0.5)].iloc[0]
-T, Y = 2.0, 60000.0    # warming above 2001 to 2010 (degrees C), GDP per person
+T, Y = 2.0, 60000.0    # warming above 2001 to 2010 (degrees C), GDP per person (2019 USD PPP)
 damage = (row.alpha * T + row.beta * T**2) * Y ** row.gamma
 ```
 

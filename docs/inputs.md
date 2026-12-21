@@ -48,7 +48,7 @@ The configs name the columns they read:
 | outcome | One column per subsector, named in `data.columns.y` of its config. |
 | `temperature_anomaly_2001_2010` | Global mean temperature anomaly relative to 2001 to 2010, the period the configs fit on. |
 | `temperature_anomaly_1986_2005` | The same anomaly relative to 1986 to 2005, the period of release 1.3.1. |
-| `gdppc` | GDP per capita. |
+| `gdppc` | GDP per capita, 2019 USD PPP per person, from the CIL store `integration-econ-bc39.zarr`. |
 | `pop` | Population, the weight of the fit. |
 
 Mortality by country names its outcome and temperature with the suffix
