@@ -482,6 +482,51 @@ class TestArchive:
             )
         assert 'pd.read_csv("physical/country_means/allcause/regional_parameters.csv")' in sector_readme
 
+    def test_impact_region_datasets_on_draws_have_their_folder(self, uploader, temp_dir):
+        """Test that a dataset by impact region on every draw goes to ir_draws, beside the one on means."""
+        results_dir = temp_dir / "results"
+        results_dir.mkdir()
+        for subsector in ["wheat_combined", "wheat_combined_draws"]:
+            name = f"agriculture__{subsector}__physical"
+            write_dataset(results_dir, name)
+            sector = {"name": "agriculture", "subsector": subsector, "layer": "physical"}
+            describe_dataset(results_dir, name, sector)
+
+        datasets = uploader.collect_datasets(results_dir)
+        zip_path, _, manifest_json = uploader.build_zip(results_dir, "0.0.0", temp_dir, datasets)
+        entries = json.loads(manifest_json)["datasets"]
+        readme = uploader.generate_readme("0.0.0", datasets)
+        sector_readme = uploader.generate_sector_readme("agriculture", datasets)
+
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+        paths = [
+            "agriculture/physical/ir/wheat_combined/",
+            "agriculture/physical/ir_draws/wheat_combined/",
+        ]
+        assert sorted(entry["path"] for entry in entries) == paths
+        assert sorted(entry["resolution"] for entry in entries) == ["ir", "ir_draws"]
+        assert {entry["subsector"] for entry in entries} == {"wheat_combined"}
+        for path in paths:
+            assert f"flexdamage-parameters-v0.0.0/{path}regional_parameters.csv" in names
+        for text in (readme, sector_readme):
+            assert "ir_draws/ holds the datasets by impact region fitted on every draw" in " ".join(
+                text.split()
+            )
+            assert "country_means" not in text and "country_draws" not in text
+
+    def test_dataset_on_draws_by_another_resolution_is_refused(self, uploader, temp_dir):
+        """Test that a subsector ending in _draws whose metadata says country stops the build."""
+        write_dataset(temp_dir, "labor__combined_draws__physical")
+        sector = {
+            "name": "labor", "subsector": "combined_draws", "layer": "physical", "resolution": "country"
+        }
+        describe_dataset(temp_dir, "labor__combined_draws__physical", sector)
+
+        message = "labor__combined_draws__physical__regional_parameters.csv: .* differ in resolution"
+        with pytest.raises(ValueError, match=message):
+            uploader.collect_datasets(temp_dir)
+
     def test_texts_without_country_variants_do_not_name_them(self, uploader, temp_dir):
         """Test that the texts say nothing of the folders by country that the datasets do not have."""
         for subsector in ["allcause", "allcause_country"]:
