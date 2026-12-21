@@ -14,13 +14,16 @@ A sector whose files are named after the store defines store_files, and
 MODEL_WEIGHTS gives the weights of climate models it lays over the tables.
 A sector whose leaves say more of a region than its label, as its trading
 group, defines region_columns: a fit can cluster by such a column.
+A sector with a layer valued at prices defines price_table, and its
+leaf_values takes the prices of the draws folder.
 """
 
-from . import agriculture, agriculture_value, labor, mortality
+from . import agriculture, agriculture_value, energy, labor, mortality
 
 SECTORS = {
     agriculture.NAME: agriculture,
     agriculture_value.NAME: agriculture_value,
+    energy.NAME: energy,
     labor.NAME: labor,
     mortality.NAME: mortality,
 }

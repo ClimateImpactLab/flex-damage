@@ -254,9 +254,10 @@ def rows_of(folder, outcome):
     entry = json.loads((folder / "draws.json").read_text())
     leaves = pd.read_parquet(folder / "leaves.parquet")
     frames = []
+    more = {"prices": folder / "prices.parquet"} if "prices" in entry["sources"] else {}
     for leaf in leaves[leaves["usable"]].itertuples():
         module = SECTORS[entry["sector"]]
-        regions, values = module.leaf_values(leaf.leaf, entry["layer"], YEARS, [outcome])
+        regions, values = module.leaf_values(leaf.leaf, entry["layer"], YEARS, [outcome], **more)
         frames.append(pd.DataFrame({
             "region": np.tile(regions, len(YEARS)),
             "year": np.repeat(YEARS, len(regions)),

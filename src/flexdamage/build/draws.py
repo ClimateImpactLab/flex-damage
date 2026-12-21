@@ -24,6 +24,8 @@ leaves to read and holds what else a row needs:
     regions.parquet      the regions in the order of the arrays of a leaf, with
                          their country and what else the leaves say of a region
                          (the trading group of agriculture valued)
+    prices.parquet       country, year and the price of each fuel, for a layer
+                         valued at prices (energy)
     draws.json           the entry of the folder: sector, layer, outcomes, units,
                          years, counts, and the sources with their sha256
 
@@ -38,7 +40,7 @@ which stream their leaves: the rows are never stored.
 Command:
     flexdamage-build SECTOR --layer LAYER --what ir-draws --store DIR
         --climate CSV --econ ZARR --weights DIR --out DIR [--workers N]
-        [--absent-as-zero] [--years FIRST LAST]
+        [--absent-as-zero] [--years FIRST LAST] [--prices FILE]
 """
 
 import argparse
@@ -77,6 +79,7 @@ logger = logging.getLogger(__name__)
 LEAF_KEYS = ["batch", "rcp", "gcm", "iam", "ssp"]
 DRAWS_FILES = ["leaves.parquet", "temperature.parquet", "economics.parquet", "regions.parquet",
                "draws.json"]
+PRICES_FILE = "prices.parquet"
 
 
 def _folders(path: Path) -> List[str]:
@@ -126,8 +129,9 @@ def _of_sector(module, name: str, *args):
 
     A sector module may define list_leaves(store, layer), leaf_regions(leaf, layer) and
     leaf_files(leaf, layer). Each returns None for a layer whose leaves are folders. It
-    may also define store_files(store, layer), for files named after the store, and
-    region_columns(leaf, layer), for what the leaves say of a region beside its label.
+    may also define store_files(store, layer), for files named after the store,
+    region_columns(leaf, layer), for what the leaves say of a region beside its label, and
+    price_table(layer, prices, years), for a layer valued at prices.
     """
     function = getattr(module, name, None)
     return function(*args) if function else None
@@ -167,6 +171,7 @@ def build_ir_draws(
     years: Optional[Tuple[int, int]] = None,
     absent_as_zero: bool = False,
     workers: int = 1,
+    prices: Optional[Union[str, Path]] = None,
 ) -> Dict:
     """
     Write the draws folder of one sector and layer.
@@ -193,6 +198,8 @@ def build_ir_draws(
         Give the weight 0 to a climate model the weights tables do not list.
     workers : int
         Processes that check the leaves.
+    prices : str or Path, optional
+        Prices file, for a layer valued at prices.
 
     Returns
     -------
@@ -204,6 +211,10 @@ def build_ir_draws(
         raise ValueError(f"The sector {sector} has the layers {module.LAYERS}, not {layer}")
     first, last = years or module.YEARS
     year_list = list(range(first, last + 1))
+    # The prices of a layer valued at prices, on the years of the outcomes
+    if prices is not None and not hasattr(module, "price_table"):
+        raise ValueError(f"The sector {sector} takes no prices")
+    price_table = _of_sector(module, "price_table", layer, prices, year_list)
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -332,6 +343,10 @@ def build_ir_draws(
     leaves.to_parquet(out / "leaves.parquet", index=False)
     temperature.to_parquet(out / "temperature.parquet", index=False)
     region_table.to_parquet(out / "regions.parquet", index=False)
+    if price_table is not None:
+        price_table.to_parquet(out / PRICES_FILE, index=False)
+    elif (out / PRICES_FILE).exists():
+        (out / PRICES_FILE).unlink()
 
     entry = {
         "sector": sector,
@@ -364,6 +379,8 @@ def build_ir_draws(
     }
     if own_weights:
         entry["sources"]["weights_of_sector"] = own_weights
+    if price_table is not None:
+        entry["sources"]["prices"] = {"path": str(prices), "sha256": sha256_of(prices)}
     (out / "draws.json").write_text(json.dumps(entry, indent=2))
     logger.info(
         f"Draws folder {out}: {entry['leaves_used']} of {entry['leaves']} leaves in "
@@ -488,6 +505,8 @@ class DrawsTask:
              ("leaf_weight", number)] + [(name, text) for name in by_leaf]
         )
         outcome = module.COLUMNS[layer][self.outcome]
+        # A layer valued at prices reads those of the folder
+        more = {"prices": str(folder / PRICES_FILE)} if "prices" in entry["sources"] else {}
 
         def batches():
             for leaf in leaves.itertuples():
@@ -496,7 +515,7 @@ class DrawsTask:
                 # as many regions
                 first = leaf.leaf_id == 0
                 leaf_regions, values = module.leaf_values(
-                    leaf.leaf, layer, years, [outcome], labels=first
+                    leaf.leaf, layer, years, [outcome], labels=first, **more
                 )
                 same = np.array_equal(leaf_regions, labels) if first else True
                 if not same or values[outcome].shape[1] != n:
@@ -629,13 +648,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--years", type=int, nargs=2, metavar=("FIRST", "LAST"))
     parser.add_argument("--absent-as-zero", action="store_true",
                         help="weight 0 for a climate model the weights tables do not list")
+    parser.add_argument("--prices", help="prices file, for a layer valued at prices")
     parser.add_argument("--workers", type=int, default=1, help="processes that check the leaves")
     args = parser.parse_args(argv)
     setup_logging()
     build_ir_draws(
         args.sector, args.layer, args.store, args.climate, args.econ, args.weights, args.out,
         years=tuple(args.years) if args.years else None,
-        absent_as_zero=args.absent_as_zero, workers=args.workers,
+        absent_as_zero=args.absent_as_zero, workers=args.workers, prices=args.prices,
     )
     return 0
 

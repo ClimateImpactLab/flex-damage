@@ -257,6 +257,17 @@ AGVAL_GROUPS = ["G1", "G1", "G2", "G2", "G2", "G3"]
 AGVAL_LACKS_FILE = ("batch1", "rcp85", "inmcm4", "low", "SSP3")
 AGVAL_ENDS_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
 AGVAL_OTHER_LAYOUT = ("batch0", "rcp45", "inmcm4", "low", "SSP2")
+ENERGY_TREES = {"electricity": "electricity-global", "non_electricity": "other_energy-global"}
+ENERGY_FILES = {
+    "electricity": ["FD_FGLS_inter_OTHERIND_electricity_TINV_clim.nc4",
+                    "FD_FGLS_inter_OTHERIND_electricity_TINV_clim-histclim.nc4"],
+    "non_electricity": ["FD_FGLS_inter_OTHERIND_other_energy_TINV_clim.nc4",
+                        "FD_FGLS_inter_OTHERIND_other_energy_TINV_clim-histclim.nc4"],
+}
+ENERGY_LACKS_FILE = ("rcp45", "MIROC5", "high", "SSP2")
+ENERGY_ENDS_EARLY = ("rcp45", "MIROC5", "low", "SSP2")
+ENERGY_ONE_TREE = ("rcp45", "MIROC5", "low", "SSP3")
+ENERGY_OTHER_SCENARIO = ("rcp45", "CCSM4", "high", "SSP4")
 VALUED_DIMS = ("gcm", "batch", "ssp", "rcp", "model", "year", "region", "scaling", "valuation")
 VALUED_VARIABLES = ["monetized_deaths", "monetized_histclim_deaths", "monetized_costs"]
 
@@ -553,3 +564,52 @@ def valuation_store(projection_store) -> dict:
         write_valuation_file(folder / AGVAL_FILE, years, STORE_REGIONS, AGVAL_GROUPS, rng, two)
     climate_models_of_agriculture(projection_store, rng)
     return {**projection_store, "store": store, "leaves": leaves}
+
+
+@pytest.fixture
+def energy_store(projection_store) -> dict:
+    """
+    The median runs of energy beside the temperature file, income store and weights tables.
+
+    A tree per fuel with one run, median, in place of the batches, and 24 members: one per
+    scenario, climate model, growth model and ssp. Four more members are not used: one of
+    SSP4, and three of MIROC5, which has no weight: one lacks a file, one has a file that
+    ends in 2019, and one is in the tree of other energy alone. A tree of another run lies
+    beside the two. The prices file has a price for AAA and ZZZ and none for BBB and CCC.
+    """
+    rng = np.random.default_rng(51)
+    store = projection_store["store"].parent / "energy" / "median"
+    members = [
+        (rcp, gcm, iam, ssp)
+        for rcp in ("rcp45", "rcp85")
+        for gcm in ("CCSM4", "inmcm4", "surrogate_GFDL-CM3_89")
+        for iam in ("high", "low")
+        for ssp in ("SSP2", "SSP3")
+    ] + [ENERGY_OTHER_SCENARIO, ENERGY_LACKS_FILE, ENERGY_ENDS_EARLY, ENERGY_ONE_TREE]
+    for member in members:
+        for fuel, tree in ENERGY_TREES.items():
+            if member == ENERGY_ONE_TREE and fuel == "electricity":
+                continue
+            folder = store.joinpath(tree, "median", *member)
+            folder.mkdir(parents=True)
+            for k, name in enumerate(ENERGY_FILES[fuel]):
+                if member == ENERGY_LACKS_FILE and fuel == "non_electricity" and k == 1:
+                    continue
+                ends_early = member == ENERGY_ENDS_EARLY and fuel == "electricity" and k == 0
+                years = range(2008, 2020) if ends_early else range(2008, 2022)
+                write_leaf_file(folder / name, ["rebased"], years, STORE_REGIONS, rng, scale=300.0)
+    store.joinpath("glocal-electricity-2026", "median", "rcp45", "CCSM4", "high", "SSP2").mkdir(
+        parents=True
+    )
+
+    rows = [
+        {"country": country, "year": year,
+         "other_energycompile_price": 0.03 * (1 + 0.2 * k) * 1.014 ** (year - 2010),
+         "electricitycompile_price": 0.06 * (1 + 0.1 * k) * 1.014 ** (year - 2010),
+         "electricitycompile_peakprice": 0.3 * 1.014 ** (year - 2010)}
+        for k, country in enumerate(["AAA", "ZZZ"])
+        for year in range(2010, 2024)
+    ]
+    prices = store.parent / "prices.dta"
+    pd.DataFrame(rows).astype({"year": "int16"}).to_stata(prices, write_index=False)
+    return {**projection_store, "store": store, "members": members, "prices": prices}
