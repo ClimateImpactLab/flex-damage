@@ -35,6 +35,11 @@ without them: such a leaf is left out of the tables by country.
 Income per person and population of a country are those of all its regions in
 the income store: population summed, income weighted by population.
 
+What the leaves of a sector say of a region beside its label (region_columns:
+the trading group of agriculture valued) is a column of the tables by impact
+region. A country takes the value most of its regions have, the first in
+order when two are as frequent.
+
 Each table has its entry beside it, <table>.manifest.json: its rows, columns,
 units, the leaves used and left out, and the sources with their sha256. The
 names of the tables do not depend on the store, so a caller knows them before
@@ -205,13 +210,28 @@ def _on_regions(store_regions: np.ndarray, values: np.ndarray, regions: np.ndarr
     return np.where(at[None, :] >= 0, values[:, np.maximum(at, 0)], np.nan).astype("float32")
 
 
+def _most_frequent(values: np.ndarray, index: np.ndarray, n: int) -> np.ndarray:
+    """Return the value most regions of each country have, the first in order when two tie."""
+    out = np.empty(n, dtype=object)
+    for k in range(n):
+        found, counts = np.unique(values[index == k], return_counts=True)
+        out[k] = found[np.argmax(counts)] if len(found) else None
+    return out
+
+
 def _frame(
-    scenario: Dict, years: Sequence[int], regions: np.ndarray, outcomes: Dict, more: Dict
+    scenario: Dict,
+    years: Sequence[int],
+    regions: np.ndarray,
+    outcomes: Dict,
+    more: Dict,
+    of_region: Optional[Dict] = None,
 ) -> pa.Table:
     """
     Return the rows of one scenario, or of one leaf of it, by year and region.
 
-    The rows none of whose outcomes has a value are left out.
+    The rows none of whose outcomes has a value are left out. of_region holds
+    what is one value for a region whatever the year.
     """
     n = len(years) * len(regions)
     columns = {
@@ -224,6 +244,8 @@ def _frame(
             columns[name] = pa.array([scenario[name]] * n)
     columns["year"] = pa.array(np.repeat(np.asarray(years, dtype="int32"), len(regions)))
     columns["region"] = pa.array(np.tile(regions, len(years)))
+    for name, values in (of_region or {}).items():
+        columns[name] = pa.array(np.tile(values, len(years)))
     with_value = np.zeros(n, dtype=bool)
     for name, values in outcomes.items():
         columns[name] = pa.array(np.ravel(values))
@@ -248,6 +270,8 @@ def _scenario(args) -> Dict:
 
     store_regions, gdppc, pop = read_income(econ, scenario["ssp"], scenario["iam"], years)
     regions = countries = index = pop_regions = weights = None
+    # What the leaves say of a region beside its label, and of a country
+    of_region, of_country = {}, {}
     means = {"ir": _Means(variables), "country": _Means(variables)}
     writer = None
     path = {key: str(Path(parts) / f"{key}__{'__'.join(scenario.values())}.parquet")
@@ -273,6 +297,7 @@ def _scenario(args) -> Dict:
             )
             if first:
                 regions = np.asarray(labels, dtype=str)
+                of_region = _of_sector(module, "region_columns", member.leaf, layer) or {}
                 pop_regions = _on_regions(store_regions, pop, regions)
                 weights = np.where(np.isfinite(pop_regions), pop_regions, 0).astype("float32")
             if any(values[name].shape[1] != len(regions) for name in variables):
@@ -294,8 +319,12 @@ def _scenario(args) -> Dict:
                     )
         else:
             if countries is None:
-                of_region = np.array([country_of(region) for region in regions])
-                countries, index = np.unique(of_region, return_inverse=True)
+                country_of_region = np.array([country_of(region) for region in regions])
+                countries, index = np.unique(country_of_region, return_inverse=True)
+                of_country = {
+                    name: _most_frequent(np.asarray(values, dtype=object), index, len(countries))
+                    for name, values in of_region.items()
+                }
             by_country = {
                 name: country_sum(values[name], index, len(countries)) if total
                 else country_mean(values[name], weights, index, len(countries))
@@ -320,6 +349,7 @@ def _scenario(args) -> Dict:
                 {**{name: np.repeat(series[k], len(countries))
                     for k, name in enumerate(TEMPERATURES)},
                  "pop": pop_c, "gdppc": gdppc_c},
+                of_country,
             )
             if writer is None:
                 writer = pq.ParquetWriter(path["country"], table.schema, compression="zstd")
@@ -331,11 +361,13 @@ def _scenario(args) -> Dict:
     if target == "means":
         if last_gcm is not None:
             close(last_gcm)
-        tables = {"ir": (regions, _on_regions(store_regions, gdppc, regions), pop_regions)}
+        tables = {
+            "ir": (regions, _on_regions(store_regions, gdppc, regions), pop_regions, of_region)
+        }
         if countries is not None and means["country"]:
             gdppc_c, pop_c, _ = country_income(store_regions, gdppc, pop, countries)
-            tables["country"] = (countries, gdppc_c, pop_c)
-        for key, (labels, income, people) in tables.items():
+            tables["country"] = (countries, gdppc_c, pop_c, of_country)
+        for key, (labels, income, people, of_label) in tables.items():
             outcomes = {}
             for column, name in columns.items():
                 mean = means[key].mean(name)
@@ -345,6 +377,7 @@ def _scenario(args) -> Dict:
                 {**{name: np.repeat(weighted[k], len(labels))
                     for k, name in enumerate(TEMPERATURES)},
                  "pop": people, "gdppc": income, "n_models": means[key].n[variables[0]]},
+                of_label,
             )
             pq.write_table(table, path[key], compression="zstd")
             rows[key] = table.num_rows

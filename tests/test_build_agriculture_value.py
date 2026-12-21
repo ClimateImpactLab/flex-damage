@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from flexdamage.build.draws import build_ir_draws, draws_tasks
+from flexdamage.build.tables import build_tables
 from flexdamage.build.sectors import SECTORS, agriculture, agriculture_value
 from flexdamage.config import load_config
 
@@ -24,6 +25,7 @@ from conftest import (
 )
 from test_build_draws import YEARS, assert_same_fit, rows_of, run
 from test_build_mortality import two_configs
+from test_build_tables import CELL, by_country, country_income_table, income, over_models
 
 OUTCOME = "welfare_change"
 COLUMN = "damages_per_person"
@@ -169,3 +171,62 @@ class TestValuationDraws:
 
         with pytest.raises(ValueError, match=r"columns.cluster must be among \['country', 'trading_group', 'batch'"):
             draws_tasks(load_config(path))
+
+
+class TestValuationTables:
+    """Tests for the tables on means and by country of agriculture valued."""
+
+    def test_tables_hold_the_trading_group(self, valuation_store, temp_dir):
+        """Test the welfare per person of a region and of a country, each with its trading group."""
+        store = valuation_store
+        places = ("agriculture_value", "valued", store["store"], store["climate"], store["econ"],
+                  store["weights"])
+        build(store, temp_dir / "draws")
+        leaves = pd.read_parquet(temp_dir / "draws" / "leaves.parquet")
+        frames = []
+        for leaf in leaves[leaves["usable"]].itertuples():
+            regions, values = agriculture_value.leaf_values(leaf.leaf, "valued", YEARS)
+            frames.append(pd.DataFrame({
+                "batch": leaf.batch, "rcp": leaf.rcp, "gcm": leaf.gcm, "iam": leaf.iam, "ssp": leaf.ssp,
+                "weight": leaf.weight, "year": np.repeat(YEARS, len(regions)),
+                "region": np.tile(regions, len(YEARS)), "value": values["welfare_change"].ravel(),
+            }))
+        rows = pd.concat(frames, ignore_index=True)
+        people = income(store)
+        of_region = over_models(rows, CELL).merge(people, on=["ssp", "iam", "year", "region"])
+        with_value = rows[rows["value"].notna()]
+        of_country = over_models(by_country(with_value, people, True), CELL).merge(
+            country_income_table(people), on=["ssp", "iam", "year", "region"]
+        )
+
+        means = build_tables("means", *places, temp_dir / "means", years=STORE_YEARS)
+        draws = build_tables("country-draws", *places, temp_dir / "country", years=STORE_YEARS)
+
+        by_region = pd.read_parquet(temp_dir / "means" / "ir_means.parquet")
+        assert list(by_region.columns)[:7] == [
+            "rcp", "ssp", "model", "year", "region", "trading_group", "damages_per_person",
+        ]
+        assert means["ir_means.parquet"]["columns"] == list(by_region.columns)
+        groups = dict(zip(STORE_REGIONS, AGVAL_GROUPS))
+        assert (by_region["trading_group"] == by_region["region"].map(groups)).all()
+        # The last region of the files has no value, so no rows
+        assert sorted(by_region["region"].unique()) == sorted(STORE_REGIONS[:-1])
+        both = by_region.rename(columns={"model": "iam"}).merge(of_region, on=CELL, suffixes=("", "_e"))
+        assert len(both) == len(by_region) == 8 * 12 * 5
+        np.testing.assert_allclose(
+            both["damages_per_person"], both["value"] / both["pop_e"].astype(float), rtol=1e-6
+        )
+
+        # A country has the group most of its regions have: AAA is G1, G1 and G2
+        nations = pd.read_parquet(temp_dir / "means" / "country_means.parquet")
+        assert dict(zip(nations["region"], nations["trading_group"])) == {"AAA": "G1", "BBB": "G2"}
+        both = nations.rename(columns={"model": "iam"}).merge(of_country, on=CELL, suffixes=("", "_e"))
+        assert len(both) == len(nations) == 8 * 12 * 2
+        np.testing.assert_allclose(
+            both["damages_per_person"], both["value"] / both["pop_e"].astype(float), rtol=1e-6
+        )
+        per_draw = pd.read_parquet(temp_dir / "country" / "country_draws.parquet")
+        assert dict(zip(per_draw["region"], per_draw["trading_group"])) == {"AAA": "G1", "BBB": "G2"}
+        # Every leaf used, 12 years, the two countries with a value
+        used = int(leaves["usable"].sum())
+        assert draws["country_draws.parquet"]["rows"] == len(per_draw) == used * 12 * 2

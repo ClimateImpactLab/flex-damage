@@ -34,8 +34,8 @@ commands, the projection outputs they read and where its entry is in
 built the inputs of release 1.3.1. They do not build the tables of release
 2.0.0.
 
-The package builds these tables itself for labor and energy, from the
-projection store of the sector, with the command that writes the draws folders
+The package builds these tables itself, from the projection store of the
+sector, with the command that writes the draws folders
 ([below](#impact-region-datasets-on-every-draw)) and the same arguments:
 
 ```bash
@@ -50,15 +50,21 @@ climate model has no value the others share its weight, and `n_models` counts
 those that went in. `--target country-draws` writes `country_draws.parquet`: one
 row per scenario, batch, climate model, year and country. The outcome of a
 country is the mean of its impact regions weighted by population, or their sum
-over the population of the country when the store holds totals. A row none of
+over the population of the country when the store holds totals. Mortality
+physical and the crops take it from the files the projection aggregated
+itself, which each leaf holds beside its own; a leaf without them is left out
+of the tables by country. Agriculture valued keeps the trading group of each
+region, and a country has the group most of its regions have. A row none of
 whose outcomes has a value is not written. Each table has its entry beside
 it, `<table>.manifest.json`, with its rows, columns, units and sources.
 
 The growth model is in the column `model`, and the temperature as the
-temperature file has it in `temperature_anomaly`. For labor and for energy
-physical the tables on means hold the numbers of the tables of release 2.0.0.
-For energy valued they differ by the rounding of 32 bits, because the library
-values each region before it takes a mean.
+temperature file has it in `temperature_anomaly`. The tables on means hold the
+numbers of the tables of release 2.0.0: to the last bit for labor, energy
+physical and mortality physical by impact region, and to the rounding of the
+sums for the others. Energy valued by country differs by the rounding of 32
+bits, because the library values each region before it takes a mean. The rows
+of 2.0.0 without a value are not in them.
 
 ## Rows and columns of a table
 
