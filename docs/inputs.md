@@ -34,6 +34,32 @@ commands, the projection outputs they read and where its entry is in
 built the inputs of release 1.3.1. They do not build the tables of release
 2.0.0.
 
+The package builds these tables itself for labor and energy, from the
+projection store of the sector, with the command that writes the draws folders
+([below](#impact-region-datasets-on-every-draw)) and the same arguments:
+
+```bash
+flexdamage-build labor --layer physical --target means ... --out labor/physical/means
+flexdamage-build labor --layer physical --target country-draws ... --out labor/physical/country_draws
+```
+
+`--target means` writes `ir_means.parquet` and `country_means.parquet`: one row
+per scenario, year and region, the outcome of each climate model averaged over
+its batches and then over the climate models with their weights. Where a
+climate model has no value the others share its weight, and `n_models` counts
+those that went in. `--target country-draws` writes `country_draws.parquet`: one
+row per scenario, batch, climate model, year and country. The outcome of a
+country is the mean of its impact regions weighted by population, or their sum
+over the population of the country when the store holds totals. A row none of
+whose outcomes has a value is not written. Each table has its entry beside
+it, `<table>.manifest.json`, with its rows, columns, units and sources.
+
+The growth model is in the column `model`, and the temperature as the
+temperature file has it in `temperature_anomaly`. For labor and for energy
+physical the tables on means hold the numbers of the tables of release 2.0.0.
+For energy valued they differ by the rounding of 32 bits, because the library
+values each region before it takes a mean.
+
 ## Rows and columns of a table
 
 Each table has one row per scenario (RCP, SSP and economic model), year and
@@ -98,7 +124,7 @@ the temperature file, the income store and the folder of the weights tables of
 the climate models:
 
 ```bash
-flexdamage-build labor --layer physical --what ir-draws \
+flexdamage-build labor --layer physical --target ir-draws \
     --store /path/to/projection/store \
     --climate /path/to/temperature.csv \
     --econ /path/to/income.zarr \

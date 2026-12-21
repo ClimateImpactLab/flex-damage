@@ -38,9 +38,12 @@ the weight of its leaf. draws_tasks gives the tasks of the rounds, one per group
 which stream their leaves: the rows are never stored.
 
 Command:
-    flexdamage-build SECTOR --layer LAYER --what ir-draws --store DIR
+    flexdamage-build SECTOR --layer LAYER [--target ir-draws] --store DIR
         --climate CSV --econ ZARR --weights DIR --out DIR [--workers N]
         [--absent-as-zero] [--years FIRST LAST] [--prices FILE]
+
+With --target means or country-draws the command writes tables instead: see
+build.tables.
 """
 
 import argparse
@@ -160,64 +163,53 @@ def sha256_of(path: Union[str, Path]) -> str:
     return digest.hexdigest()
 
 
-def build_ir_draws(
+def plan_leaves(
     sector: str,
     layer: str,
     store: Union[str, Path],
     climate: Union[str, Path],
-    econ: Union[str, Path],
     weights: Union[str, Path],
-    out: Union[str, Path],
-    years: Optional[Tuple[int, int]] = None,
+    years: Sequence[int],
     absent_as_zero: bool = False,
     workers: int = 1,
-    prices: Optional[Union[str, Path]] = None,
-) -> Dict:
+) -> Tuple[pd.DataFrame, List[str], pd.DataFrame, Dict]:
     """
-    Write the draws folder of one sector and layer.
+    List the leaves of a store, say which of them are used, and give each its weight.
+
+    A leaf is used when its scenario is one the sector fits, the sector finds
+    its files in order, and its climate model has a temperature series. The
+    build stops when a climate model with a weight has no leaf to use in a
+    scenario of the store.
 
     Parameters
     ----------
     sector : str
         Sector, one of SECTORS.
     layer : str
-        Layer of the sector, physical or valued.
+        Layer of the sector.
     store : str or Path
         Projection store of the sector.
     climate : str or Path
         Temperature file.
-    econ : str or Path
-        Income store.
     weights : str or Path
         Folder of the SMME weights tables.
-    out : str or Path
-        Draws folder to write.
-    years : tuple of int, optional
-        First and last year, those of the sector if not given.
+    years : sequence of int
+        Years of the outcomes.
     absent_as_zero : bool
         Give the weight 0 to a climate model the weights tables do not list.
     workers : int
         Processes that check the leaves.
-    prices : str or Path, optional
-        Prices file, for a layer valued at prices.
 
     Returns
     -------
-    dict
-        The entry of the folder, as written to draws.json.
+    tuple
+        The leaves (batch, rcp, gcm, iam, ssp, leaf, complete, reason, weight,
+        group, usable, leaf_weight), the files of a leaf, the temperature of
+        the climate models of each scenario, and the weights the sector lays
+        over those of the tables.
     """
     module = SECTORS[sector]
-    if layer not in module.LAYERS:
-        raise ValueError(f"The sector {sector} has the layers {module.LAYERS}, not {layer}")
-    first, last = years or module.YEARS
-    year_list = list(range(first, last + 1))
-    # The prices of a layer valued at prices, on the years of the outcomes
-    if prices is not None and not hasattr(module, "price_table"):
-        raise ValueError(f"The sector {sector} takes no prices")
-    price_table = _of_sector(module, "price_table", layer, prices, year_list)
-    out = Path(out)
-    out.mkdir(parents=True, exist_ok=True)
-
+    year_list = list(years)
     # The leaves, and which of them hold every year of their files
     files = list(_of_sector(module, "store_files", store, layer) or module.FILES[layer])
     leaves = _of_sector(module, "list_leaves", store, layer)
@@ -299,6 +291,71 @@ def build_ir_draws(
             "model with a weight has no leaf that can be used. Its weight is not shared among "
             "the other models, so the build stops:\n" + "\n".join(lines)
         )
+    return leaves, files, temperature, own_weights
+
+
+def build_ir_draws(
+    sector: str,
+    layer: str,
+    store: Union[str, Path],
+    climate: Union[str, Path],
+    econ: Union[str, Path],
+    weights: Union[str, Path],
+    out: Union[str, Path],
+    years: Optional[Tuple[int, int]] = None,
+    absent_as_zero: bool = False,
+    workers: int = 1,
+    prices: Optional[Union[str, Path]] = None,
+) -> Dict:
+    """
+    Write the draws folder of one sector and layer.
+
+    Parameters
+    ----------
+    sector : str
+        Sector, one of SECTORS.
+    layer : str
+        Layer of the sector, physical or valued.
+    store : str or Path
+        Projection store of the sector.
+    climate : str or Path
+        Temperature file.
+    econ : str or Path
+        Income store.
+    weights : str or Path
+        Folder of the SMME weights tables.
+    out : str or Path
+        Draws folder to write.
+    years : tuple of int, optional
+        First and last year, those of the sector if not given.
+    absent_as_zero : bool
+        Give the weight 0 to a climate model the weights tables do not list.
+    workers : int
+        Processes that check the leaves.
+    prices : str or Path, optional
+        Prices file, for a layer valued at prices.
+
+    Returns
+    -------
+    dict
+        The entry of the folder, as written to draws.json.
+    """
+    module = SECTORS[sector]
+    if layer not in module.LAYERS:
+        raise ValueError(f"The sector {sector} has the layers {module.LAYERS}, not {layer}")
+    first, last = years or module.YEARS
+    year_list = list(range(first, last + 1))
+    # The prices of a layer valued at prices, on the years of the outcomes
+    if prices is not None and not hasattr(module, "price_table"):
+        raise ValueError(f"The sector {sector} takes no prices")
+    price_table = _of_sector(module, "price_table", layer, prices, year_list)
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    leaves, files, temperature, own_weights = plan_leaves(
+        sector, layer, store, climate, weights, year_list, absent_as_zero, workers
+    )
+    used = leaves[leaves["usable"]]
 
     # The regions, in the order of the arrays of a leaf
     regions = _of_sector(module, "leaf_regions", used["leaf"].iloc[0], layer)
@@ -371,7 +428,8 @@ def build_ir_draws(
             "weights": {
                 rcp: {"path": str(table), "sha256": sha256_of(table)}
                 for rcp, table in (
-                    (rcp, Path(weights) / WEIGHTS_FILE.format(rcp=rcp)) for rcp in models
+                    (rcp, Path(weights) / WEIGHTS_FILE.format(rcp=rcp))
+                    for rcp in sorted(leaves["rcp"].unique())
                 )
             },
         },
@@ -639,24 +697,35 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("sector", choices=sorted(SECTORS))
     parser.add_argument("--layer", required=True, choices=["physical", "valued"])
-    parser.add_argument("--what", required=True, choices=["ir-draws"])
+    parser.add_argument("--target", default="ir-draws",
+                        choices=["ir-draws", "means", "country-draws"],
+                        help="what to build: the draws folder, the tables on means, or the table "
+                             "by country on every draw")
     parser.add_argument("--store", required=True, help="projection store of the sector")
     parser.add_argument("--climate", required=True, help="temperature file")
     parser.add_argument("--econ", required=True, help="income store")
     parser.add_argument("--weights", required=True, help="folder of the SMME weights tables")
-    parser.add_argument("--out", required=True, help="path to write, a folder for ir-draws")
+    parser.add_argument("--out", required=True, help="folder to write")
     parser.add_argument("--years", type=int, nargs=2, metavar=("FIRST", "LAST"))
     parser.add_argument("--absent-as-zero", action="store_true",
                         help="weight 0 for a climate model the weights tables do not list")
     parser.add_argument("--prices", help="prices file, for a layer valued at prices")
-    parser.add_argument("--workers", type=int, default=1, help="processes that check the leaves")
+    parser.add_argument("--workers", type=int, default=1,
+                        help="processes that check the leaves and build the tables")
     args = parser.parse_args(argv)
     setup_logging()
-    build_ir_draws(
-        args.sector, args.layer, args.store, args.climate, args.econ, args.weights, args.out,
+    places = (args.sector, args.layer, args.store, args.climate, args.econ, args.weights, args.out)
+    options = dict(
         years=tuple(args.years) if args.years else None,
         absent_as_zero=args.absent_as_zero, workers=args.workers, prices=args.prices,
     )
+    if args.target == "ir-draws":
+        build_ir_draws(*places, **options)
+    else:
+        # The tables on means and by country on every draw
+        from .tables import build_tables
+
+        build_tables(args.target, *places, **options)
     return 0
 
 

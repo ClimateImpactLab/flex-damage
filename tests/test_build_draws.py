@@ -225,11 +225,11 @@ class TestDrawsFolder:
             build(projection_store, temp_dir / "draws")
 
     def test_command_writes_the_path_it_is_told(self, projection_store, temp_dir):
-        """Test the command: the folder is the path given, with no date in a name."""
+        """Test the command, whose target is the draws folder: the path given, with no date in a name."""
         out = temp_dir / "place" / "inputs" / "labor" / "physical" / "ir_draws"
 
         code = main([
-            "labor", "--layer", "physical", "--what", "ir-draws",
+            "labor", "--layer", "physical",
             "--store", str(projection_store["store"]), "--climate", str(projection_store["climate"]),
             "--econ", str(projection_store["econ"]), "--weights", str(projection_store["weights"]),
             "--out", str(out), "--years", "2010", "2021", "--workers", "2",

@@ -276,7 +276,7 @@ class TestEnergyDraws:
         out = temp_dir / "inputs" / "energy" / "valued" / "ir_draws"
 
         code = main([
-            "energy", "--layer", "valued", "--what", "ir-draws",
+            "energy", "--layer", "valued", "--target", "ir-draws",
             "--store", str(energy_store["store"]), "--climate", str(energy_store["climate"]),
             "--econ", str(energy_store["econ"]), "--weights", str(energy_store["weights"]),
             "--out", str(out), "--years", "2010", "2021", "--prices", str(energy_store["prices"]),
