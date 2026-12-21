@@ -7,8 +7,10 @@ import json
 
 import numpy as np
 import pytest
+import yaml
 
-from flexdamage.build.draws import build_ir_draws, list_leaves
+from flexdamage.build.draws import build_ir_draws, draws_tasks, list_leaves
+from flexdamage.config import load_config
 from flexdamage.build.sectors import SECTORS, mortality
 
 from conftest import (
@@ -27,12 +29,42 @@ OTHER_SCENARIO = ("batch0", "rcp45", "CCSM4", "high", "SSP5")
 OUTCOME = "adjusted_mortality_ub"
 
 
-def build(store, out):
+def build(store, out, layer="physical"):
     """Write the draws folder of mortality from the made-up store."""
     return build_ir_draws(
-        "mortality", "physical", store["store"], store["climate"], store["econ"],
+        "mortality", layer, store["store"], store["climate"], store["econ"],
         store["weights"], out, years=STORE_YEARS,
     )
+
+
+def two_configs(test_config, folder, table, column):
+    """A config that reads a draws folder, and one that reads the table of its rows."""
+    test_config["estimation"]["gamma"].update(dependent="log_abs", trim_percentile=0.05, backend="sums")
+    columns = {"temperature": "temperature_anomaly_2001_2010", "income": "gdppc",
+               "region": "region", "year": "year", "scenario_columns": ["rcp", "ssp"]}
+    from_draws, from_table = copy.deepcopy(test_config), copy.deepcopy(test_config)
+    from_draws["data"] = {"source": str(folder), "format": "draws",
+                          "columns": {**columns, "y": column, "weight": "pop"}}
+    from_table["data"] = {"source": str(table), "format": "parquet",
+                          "columns": {**columns, "y": "outcome", "weight": "weight"}}
+    return from_draws, from_table
+
+
+def member(store, number, rcp, gcm, ssp, iam):
+    """The address of a member of a made-up valued store."""
+    return mortality.member_address(store / f"mortality_damages_batch{number}.zarr", rcp, gcm, ssp, iam)
+
+
+def expected_damages(store, number, rcp, gcm, ssp, model):
+    """The outcome of a member of a valued store, read with xarray."""
+    import xarray as xr
+
+    with xr.open_zarr(store / f"mortality_damages_batch{number}.zarr", chunks=None) as ds:
+        one = ds.sel(rcp=rcp, gcm=gcm, ssp=ssp, model=model, scaling="epa_scaled", valuation="vly",
+                     year=YEARS).isel(batch=0).transpose("year", "region")
+        deaths, hist, costs = (np.asarray(one[name].values) for name in (
+            "monetized_deaths", "monetized_histclim_deaths", "monetized_costs"))
+    return (deaths - hist) + costs
 
 
 def expected_outcome(leaf):
@@ -132,14 +164,7 @@ class TestMortalityDraws:
         build(mortality_store, folder)
         table = temp_dir / "rows.parquet"
         rows_of(folder, OUTCOME).to_parquet(table, index=False)
-        test_config["estimation"]["gamma"].update(dependent="log_abs", trim_percentile=0.05, backend="sums")
-        columns = {"temperature": "temperature_anomaly_2001_2010", "income": "gdppc",
-                   "region": "region", "year": "year", "scenario_columns": ["rcp", "ssp"]}
-        from_draws, from_table = copy.deepcopy(test_config), copy.deepcopy(test_config)
-        from_draws["data"] = {"source": str(folder), "format": "draws",
-                              "columns": {**columns, "y": OUTCOME, "weight": "pop"}}
-        from_table["data"] = {"source": str(table), "format": "parquet",
-                              "columns": {**columns, "y": "outcome", "weight": "weight"}}
+        from_draws, from_table = two_configs(test_config, folder, table, OUTCOME)
 
         on_table = run(from_table, temp_dir)
         on_draws = run(from_draws, temp_dir)
@@ -148,3 +173,93 @@ class TestMortalityDraws:
         assert on_draws[2]["n_observations"] == on_table[2]["n_observations"] == 48 * 12 * 5 - 5
         assert json.loads((folder / "draws.json").read_text())["leaves_used"] == 48
         assert_same_fit(on_draws, on_table)
+
+
+class TestMortalityValued:
+    """Tests for the valued layer of mortality: the members of the stores of the publication."""
+
+    def test_members_of_the_stores(self, mortality_valued_store):
+        """Test that every member of every store is a leaf, with the growth models under their names."""
+        store = mortality_valued_store["store"]
+
+        leaves = mortality.list_leaves(store, "valued")
+
+        assert mortality.list_leaves(store, "physical") is None
+        assert len(leaves) == 2 * 2 * 4 * 2 * 2 and leaves["complete"].all()
+        assert sorted(leaves["batch"].unique()) == ["batch0", "batch1"]
+        assert sorted(leaves["iam"].unique()) == ["high", "low"]
+        assert member(store, 1, "rcp85", "inmcm4", "SSP3", "low") in set(leaves["leaf"])
+
+    @pytest.mark.parametrize("iam, model", [("low", "IIASA GDP"), ("high", "OECD Env-Growth")])
+    def test_member_values(self, mortality_valued_store, iam, model):
+        """Test that the outcome is the deaths less the historical deaths plus the costs, in 64 bits."""
+        store = mortality_valued_store["store"]
+        leaf = member(store, 1, "rcp85", "inmcm4", "SSP3", iam)
+
+        regions, values = mortality.leaf_values(leaf, "valued", YEARS)
+        no_labels, same = mortality.leaf_values(leaf, "valued", YEARS, ["monetized_damages"], labels=False)
+
+        assert regions.tolist() == STORE_REGIONS and no_labels.tolist() == []
+        assert list(values) == ["monetized_damages"]
+        assert values["monetized_damages"].dtype == np.float64
+        assert np.array_equal(
+            values["monetized_damages"], expected_damages(store, 1, "rcp85", "inmcm4", "SSP3", model)
+        )
+        assert np.array_equal(same["monetized_damages"], values["monetized_damages"])
+        with pytest.raises(ValueError, match="no outcome"):
+            mortality.leaf_values(leaf, "valued", YEARS, [OUTCOME])
+
+    def test_years_the_store_lacks_are_missing(self, mortality_valued_store):
+        """Test that a year outside the store is missing and the others are read."""
+        leaf = member(mortality_valued_store["store"], 0, "rcp45", "CCSM4", "SSP2", "high")
+        _, all_years = mortality.leaf_values(leaf, "valued", YEARS)
+
+        _, values = mortality.leaf_values(leaf, "valued", [2009, 2012, 2013, 2030])
+
+        assert np.isnan(values["monetized_damages"][[0, 3]]).all()
+        assert np.array_equal(values["monetized_damages"][1:3], all_years["monetized_damages"][2:4])
+
+    def test_member_without_values(self, mortality_valued_store):
+        """Test why a member cannot be used: no value, or a label the store does not have."""
+        store = mortality_valued_store["store"]
+
+        assert mortality.check_leaf(member(store, 0, "rcp85", "CCSM4", "SSP2", "low"), "valued", YEARS) is None
+        assert mortality.check_leaf(member(store, 0, "rcp85", "MIROC5", "SSP2", "low"), "valued", YEARS) is None
+        assert mortality.check_leaf(member(store, 0, "rcp45", "MIROC5", "SSP2", "low"), "valued", YEARS) == (
+            "no value in the store"
+        )
+        assert mortality.check_leaf(member(store, 0, "rcp45", "CCSM4", "SSP5", "low"), "valued", YEARS).endswith(
+            "has no ssp SSP5"
+        )
+        assert mortality.check_leaf(member(store, 0, "rcp45", "CCSM4", "SSP2", "low"), "valued", [2050]) == (
+            "the store has none of the years"
+        )
+
+    def test_folder_of_the_valued_layer(self, mortality_valued_store, temp_dir):
+        """Test the entry of the folder and the files a task follows."""
+        entry = build(mortality_valued_store, temp_dir / "draws", layer="valued")
+
+        assert (entry["sector"], entry["layer"], entry["files"]) == ("mortality", "valued", [])
+        assert entry["units"] == "2019 USD per person per year" and entry["per_person"] is True
+        assert list(entry["outcomes"]) == ["damages_per_person"]
+        assert (entry["leaves"], entry["leaves_used"], entry["groups"], entry["regions"]) == (64, 48, 6, 6)
+        assert entry["leaves_not_used"] == {"no value in the store": 8, "no temperature series": 8}
+
+    def test_fit_from_the_stores_matches_the_table(self, mortality_valued_store, test_config, temp_dir):
+        """Test that the fit from the members, per person, is the fit on the table of their rows."""
+        folder = temp_dir / "draws"
+        build(mortality_valued_store, folder, layer="valued")
+        table = temp_dir / "rows.parquet"
+        rows_of(folder, "monetized_damages").to_parquet(table, index=False)
+        from_draws, from_table = two_configs(test_config, folder, table, "damages_per_person")
+        path = temp_dir / "valued.yaml"
+        path.write_text(yaml.dump(from_draws))
+        files = [name for task in draws_tasks(load_config(path)) for name, _, _ in task.inputs()]
+
+        on_table = run(from_table, temp_dir)
+        on_draws = run(from_draws, temp_dir)
+
+        assert on_draws[2]["n_observations"] == on_table[2]["n_observations"] == 48 * 12 * 5
+        assert_same_fit(on_draws, on_table)
+        # each of the six tasks follows the three variables of the two stores
+        assert len(files) == 6 * 2 * 3 and all(name.endswith(".zarray") for name in files)

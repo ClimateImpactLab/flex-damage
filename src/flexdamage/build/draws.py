@@ -115,6 +115,17 @@ def list_leaves(store: Union[str, Path], files: Sequence[str]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=LEAF_KEYS + ["leaf", "complete"])
 
 
+def _of_sector(module, name: str, *args):
+    """
+    Return what a sector gives for a store that is not a tree of leaf folders, or None.
+
+    A sector module may define list_leaves(store, layer), leaf_regions(leaf, layer) and
+    leaf_files(leaf, layer). Each returns None for a layer whose leaves are folders.
+    """
+    function = getattr(module, name, None)
+    return function(*args) if function else None
+
+
 def _check(args) -> Optional[str]:
     """Check one leaf in a worker process."""
     sector, leaf, layer, years = args
@@ -190,7 +201,9 @@ def build_ir_draws(
     out.mkdir(parents=True, exist_ok=True)
 
     # The leaves, and which of them hold every year of their files
-    leaves = list_leaves(store, module.FILES[layer])
+    leaves = _of_sector(module, "list_leaves", store, layer)
+    if leaves is None:
+        leaves = list_leaves(store, module.FILES[layer])
     if leaves.empty:
         raise ValueError(f"No leaf under {store}")
     scenarios = getattr(module, "SCENARIOS", {})
@@ -233,7 +246,9 @@ def build_ir_draws(
         raise ValueError(f"No leaf under {store} can be used, the first: {first_reason}")
 
     # The regions, in the order of the arrays of a leaf
-    regions = read_leaf(Path(used["leaf"].iloc[0]) / module.FILES[layer][0], [], [first])[0]
+    regions = _of_sector(module, "leaf_regions", used["leaf"].iloc[0], layer)
+    if regions is None:
+        regions = read_leaf(Path(used["leaf"].iloc[0]) / module.FILES[layer][0], [], [first])[0]
     region_table = pd.DataFrame({
         "position": np.arange(len(regions), dtype="int32"),
         "region": regions,
@@ -334,12 +349,18 @@ class DrawsTask:
 
     def inputs(self) -> List[List]:
         """Return the files of the leaves of the group with their sizes and modification times."""
-        files = self._entry()["files"]
-        out = []
+        entry = self._entry()
+        module = SECTORS[entry["sector"]]
+        out, seen = [], set()
         for leaf in self._leaves()["leaf"]:
-            for name in files:
-                stat = os.stat(Path(leaf) / name)
-                out.append([str(Path(leaf) / name), stat.st_size, stat.st_mtime_ns])
+            files = _of_sector(module, "leaf_files", leaf, entry["layer"])
+            if files is None:
+                files = [Path(leaf) / name for name in entry["files"]]
+            for path in files:
+                if str(path) not in seen:
+                    seen.add(str(path))
+                    stat = os.stat(path)
+                    out.append([str(path), stat.st_size, stat.st_mtime_ns])
         return out
 
     def open(self, con) -> None:
@@ -407,9 +428,12 @@ class DrawsTask:
         by_leaf = [name for name in ("scenario", "cluster")
                    if (name == "scenario" and self.scenario_columns)
                    or (name == "cluster" and self.cluster in LEAF_KEYS)]
+        # The outcome in 32 bits as the files of the leaves hold it, but for a layer whose
+        # store holds 64
+        outcome_type = pa.float64() if layer in getattr(module, "FLOAT64", ()) else pa.float32()
         schema = pa.schema(
             [("region", text), ("country", text), ("year", pa.int32()), ("T", pa.float64()),
-             ("y", pa.float32()), ("gdppc", pa.float32()), ("pop", pa.float32()),
+             ("y", outcome_type), ("gdppc", pa.float32()), ("pop", pa.float32()),
              ("leaf_weight", number)] + [(name, text) for name in by_leaf]
         )
         outcome = module.COLUMNS[layer][self.outcome]

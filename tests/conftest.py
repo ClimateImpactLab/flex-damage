@@ -247,6 +247,8 @@ MORTALITY_FILES = [
 ]
 COSTS_END_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
 COSTS_UNLABELLED = ("batch0", "rcp85", "CCSM4", "low", "SSP3")
+VALUED_DIMS = ("gcm", "batch", "ssp", "rcp", "model", "year", "region", "scaling", "valuation")
+VALUED_VARIABLES = ["monetized_deaths", "monetized_histclim_deaths", "monetized_costs"]
 
 
 def write_leaf_file(path, variables, years, regions, rng, scale=1.0, labels=True):
@@ -369,3 +371,49 @@ def mortality_store(projection_store) -> dict:
                 labels=not (costs and leaf == COSTS_UNLABELLED),
             )
     return {**projection_store, "store": store, "leaves": leaves}
+
+
+@pytest.fixture
+def mortality_valued_store(projection_store) -> dict:
+    """
+    The valued stores of mortality beside the temperature file, income store and weights tables.
+
+    Two stores of format 2, one per batch, on the nine dimensions of the real ones and in
+    several chunks: four climate models, two ssps, two rcps, the growth models under the
+    names of the income store, two scalings and two valuations. MIROC5 holds no value
+    under rcp45, as a climate model of the other scenario does in the real stores, and has
+    no temperature series under rcp85.
+    """
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("zarr")
+    rng = np.random.default_rng(21)
+    folder = projection_store["store"].parent / "mortality_valued"
+    folder.mkdir()
+    coords = {
+        "gcm": ["CCSM4", "inmcm4", "surrogate_GFDL-CM3_89", "MIROC5"],
+        "batch": [0],
+        "ssp": ["SSP2", "SSP3"],
+        "rcp": ["rcp45", "rcp85"],
+        "model": ["IIASA GDP", "OECD Env-Growth"],
+        "year": list(range(2010, 2022)),
+        "region": STORE_REGIONS,
+        "scaling": ["epa_scaled", "epa_row"],
+        "valuation": ["vsl", "vly"],
+    }
+    shape = tuple(len(coords[name]) for name in VALUED_DIMS)
+    chunks = (2, 1, 1, 1, 1, 5, 4, 1, 1)
+    for number in (0, 1):
+        variables = {}
+        for name in VALUED_VARIABLES:
+            values = rng.normal(0, 1e8, shape)
+            values[3, :, :, 0] = np.nan
+            variables[name] = (VALUED_DIMS, values, {"units": "2019 USD"})
+        labels = {
+            name: np.asarray(values, dtype="int64" if name in ("year", "batch") else object)
+            for name, values in {**coords, "batch": [number]}.items()
+        }
+        xr.Dataset(variables, coords=labels).to_zarr(
+            folder / f"mortality_damages_batch{number}.zarr", mode="w", consolidated=True,
+            zarr_format=2, encoding={name: {"chunks": chunks} for name in VALUED_VARIABLES},
+        )
+    return {**projection_store, "store": folder}

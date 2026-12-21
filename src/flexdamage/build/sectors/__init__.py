@@ -7,6 +7,9 @@ UNITS, PER_PERSON, and the functions check_leaf and leaf_values.
 
 SCENARIOS gives the values of rcp, ssp and iam of the leaves the fits use, or
 several such sets when the scenarios are not every combination of them.
+
+A sector whose store is not a tree of leaf folders also defines list_leaves,
+leaf_regions and leaf_files, and FLOAT64 names the layers held in 64 bits.
 """
 
 from . import labor, mortality
