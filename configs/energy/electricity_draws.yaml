@@ -1,0 +1,78 @@
+# Energy, electricity, physical, by impact region on every draw. Release 2.1.0.
+# The input is a draws folder made from the projection files: the list of their
+# leaves, one per member of the median runs (climate model and scenario), with
+# the weight of each, the temperature of each climate model relative to 2001 to
+# 2010, and income and population. The fit reads the outcome from the leaves in
+# rounds, and no table per draw is written. Gamma is fixed at the value of the
+# same dataset fitted on means.
+
+run:
+  name: energy_electricity_draws
+  description: "Energy, electricity, physical layer, impact region resolution, fitted on every draw"
+
+sector:
+  name: energy
+  subsector: electricity_draws
+  layer: physical
+  units: "kWh per person per year"
+  units_description: "Change in energy consumption per person (electricity) attributable to climate change. Positive is more energy consumed."
+  methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
+  adaptation: fulladapt
+
+data:
+  source: energy/physical/ir_draws/energy_ir_draws
+  format: draws
+  collapse_mc: false
+  temperature_reference_period: [2001, 2010]
+
+  columns:
+    y: energy_electricity
+    temperature: temperature_anomaly_2001_2010
+    income: gdppc
+    weight: pop
+    region: region
+    year: year
+    sdev: null
+    scenario_columns:
+      - rcp
+      - ssp
+
+  income_is_log: false
+
+estimation:
+  formula: "alpha * T + beta * T**2"
+
+  gamma:
+    method: fixed_effects
+    dependent: log_abs
+    backend: sums
+    fixed: 0.5280782111683939
+    temperature_bins: 0.5
+    cluster_se: true
+    include_sign_in_fe: true
+    n_quantiles: 19
+    trim_percentile: 0.05
+    bounds:
+      class: open
+
+  regional:
+    min_observations: 10
+    ridge_lambda: 1.0e-8
+
+  # No constraint on the regional fit. The bound is the one of release 1.3.1
+  # for this sector. It is applied when the preset is bounds.
+  constraints:
+    preset: none
+    bounds:
+      - parameter: beta
+        type: min
+        value: 0
+
+output:
+  results_dir: results
+  parameters_dir: parameters
+  quantile_column: true
+
+execution:
+  workers: 0
+  memory_limit_gb: 200

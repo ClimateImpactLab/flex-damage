@@ -52,6 +52,20 @@ def country_pairs():
     ]
 
 
+# The made-up store of the tests that the draws folder of a sector and a layer
+# is built from, and how many datasets of the release read such a folder
+STORES = {
+    ("labor", "physical"): ("projection_store", 3),
+    ("labor", "valued"): ("projection_store", 3),
+    ("mortality", "physical"): ("mortality_store", 1),
+    ("mortality", "valued"): ("mortality_valued_store", 1),
+    ("agriculture", "physical"): ("crop_store", 8),
+    ("agriculture_value", "valued"): ("valuation_store", 1),
+    ("energy", "physical"): ("energy_store", 3),
+    ("energy", "valued"): ("energy_store", 3),
+}
+
+
 def region_pairs():
     """The configs by impact region fitted on every draw, each with the config of the same dataset on means."""
     by_name = {load_config(path).output_filename_base: path for path in RELEASE_CONFIGS}
@@ -173,6 +187,29 @@ class TestConfigs:
 
         assert pairs and all(means is not None for _, means in pairs)
 
+    def test_every_region_dataset_on_means_has_its_dataset_on_draws(self):
+        """Test that the datasets by impact region on means are the 23 fitted on every draw."""
+        on_means = {
+            path for path in RELEASE_CONFIGS
+            if not load_config(path).sector.subsector.endswith(("_country_means", "_draws"))
+        }
+
+        assert len(on_means) == 23
+        assert {means for _, means in region_pairs()} == on_means
+
+    def test_draws_folder_is_read_by_the_datasets_of_one_layer(self):
+        """Test that a draws folder is one a sector and a layer, and one a crop for agriculture."""
+        readers = {}
+        for path, _ in region_pairs():
+            config = load_config(path)
+            sector = config.sector
+            crop = sector.subsector[: -len("_draws")] if sector.name == "agriculture" else sector.name
+            assert config.data.source == f"{sector.name}/{sector.layer}/ir_draws/{crop}_ir_draws"
+            readers.setdefault(config.data.source, []).append(path)
+
+        assert len(readers) == 15
+        assert sorted(len(paths) for paths in readers.values()) == [1] * 11 + [3] * 4
+
     @pytest.mark.parametrize("draws_path, means_path", region_pairs(), ids=lambda p: config_id(p))
     def test_region_draws_config_reads_the_leaves_with_the_settings_of_its_means_config(
         self, draws_path, means_path
@@ -195,24 +232,35 @@ class TestConfigs:
         assert draws.estimation.regional == means.estimation.regional
         assert gamma.model_dump(exclude=apart) == mean_gamma.model_dump(exclude=apart)
 
-    @pytest.mark.parametrize("layer", ["physical", "valued"])
-    def test_labor_configs_on_draws_fit_the_folder_of_the_builder(self, projection_store, temp_dir, layer):
-        """Test that the labor configs by impact region on draws name columns the draws folder has."""
-        store = projection_store
+    @pytest.mark.parametrize("sector, layer", sorted(STORES))
+    def test_configs_on_draws_fit_the_folder_of_the_builder(self, request, temp_dir, sector, layer):
+        """Test that the configs by impact region on draws name columns the draws folder of their sector has."""
+        fixture, count = STORES[(sector, layer)]
+        store = request.getfixturevalue(fixture)
+        more = {"prices": store["prices"]} if (sector, layer) == ("energy", "valued") else {}
         build_ir_draws(
-            "labor", layer, store["store"], store["climate"], store["econ"], store["weights"],
-            temp_dir / "draws", years=STORE_YEARS,
+            sector, layer, store["store"], store["climate"], store["econ"], store["weights"],
+            temp_dir / "draws", years=STORE_YEARS, **more,
         )
         found = [yaml.safe_load(path.read_text()) for path, _ in region_pairs()]
-        found = [raw for raw in found if raw["sector"]["name"] == "labor" and raw["sector"]["layer"] == layer]
+        found = [raw for raw in found if raw["sector"]["name"] == sector and raw["sector"]["layer"] == layer]
 
-        assert len(found) == 3
+        assert len(found) == count
         for raw in found:
             raw["data"]["source"] = str(temp_dir / "draws")
-            path = temp_dir / "labor.yaml"
+            path = temp_dir / "draws.yaml"
             path.write_text(yaml.dump(raw))
             tasks = draws_tasks(load_config(path))
-            assert len(tasks) == 6 and tasks[0].outcome == raw["data"]["columns"]["y"]
+            assert tasks and {task.outcome for task in tasks} == {raw["data"]["columns"]["y"]}
+            assert {task.cluster for task in tasks} == {raw["data"]["columns"].get("cluster")}
+
+    def test_region_datasets_on_draws_are_of_every_sector(self):
+        """Test that the configs by impact region on draws are those of the five sectors with a builder."""
+        found = [load_config(path).sector for path, _ in region_pairs()]
+        counts = {key: sum((s.name, s.layer) == key for s in found) for key in STORES}
+
+        assert counts == {key: count for key, (_, count) in STORES.items()}
+        assert len(found) == 23
 
     def test_mortality_is_per_person(self):
         """Test that the physical mortality configs give their unit per person."""
