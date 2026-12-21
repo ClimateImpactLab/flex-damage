@@ -27,10 +27,10 @@ The outcome of a leaf in a country comes from its impact regions: the mean of
 their values weighted by population, or their sum when the outcome is a total
 of the region. Population is that of the income store on the regions of the
 leaf, a missing one counted as 0. A country without population has a mean of
-0. A sector whose leaves hold the countries themselves defines
-country_values(leaf, layer, years, outcomes, labels), which returns their
-labels and values, or None for a leaf without them: such a leaf is left out of
-the tables by country.
+0. A sector whose leaves hold the countries themselves names the layers where
+they do in COUNTRY_LAYERS and defines country_values(leaf, layer, years,
+outcomes, labels), which returns their labels and values, or None for a leaf
+without them: such a leaf is left out of the tables by country.
 
 Income per person and population of a country are those of all its regions in
 the income store: population summed, income weighted by population.
@@ -242,7 +242,7 @@ def _scenario(args) -> Dict:
     columns = module.COLUMNS[layer]
     variables = list(columns.values())
     total = module.PER_PERSON[layer]
-    reader = getattr(module, "country_values", None)
+    reader = module.country_values if layer in getattr(module, "COUNTRY_LAYERS", ()) else None
     by_country_only = target == "country-draws" and reader is not None
     more = {"prices": prices} if prices else {}
 

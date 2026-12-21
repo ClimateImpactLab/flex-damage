@@ -16,6 +16,9 @@ A sector whose leaves say more of a region than its label, as its trading
 group, defines region_columns: a fit can cluster by such a column.
 A sector with a layer valued at prices defines price_table, and its
 leaf_values takes the prices of the draws folder.
+A sector whose leaves hold the countries themselves names those layers in
+COUNTRY_LAYERS and defines country_values: the tables by country read them
+instead of making a country of its regions.
 """
 
 from . import agriculture, agriculture_value, energy, labor, mortality

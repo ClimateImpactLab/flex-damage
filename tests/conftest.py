@@ -247,6 +247,10 @@ MORTALITY_FILES = [
 ]
 COSTS_END_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
 COSTS_UNLABELLED = ("batch0", "rcp85", "CCSM4", "low", "SSP3")
+# The rows of an aggregated file: the countries among the world, a region and a group
+AGGREGATED_ROWS = ["", "AAA", "AAA.1", "BBB", "FUNDX", "CCC"]
+MORTALITY_NO_AGGREGATED = ("batch0", "rcp85", "inmcm4", "high", "SSP2")
+MORTALITY_AGGREGATED_ENDS_EARLY = ("batch1", "rcp85", "CCSM4", "low", "SSP2")
 CROP_FILES = ["corn-160221.nc4", "corn-160221-histclim.nc4"]
 CROP_LACKS_FILE = ("batch1", "rcp85", "inmcm4", "low", "SSP3")
 CROP_ENDS_EARLY = ("batch1", "rcp45", "CCSM4", "high", "SSP2")
@@ -371,6 +375,10 @@ def mortality_store(projection_store) -> dict:
     The 48 leaves of the labor store with the three files of mortality: one has a costs file
     without region labels, one a costs file that ends in 2020. Two more leaves: one of a
     scenario the fits do not use, and one of a batch without costs files.
+
+    Each leaf also has the three aggregated files, which hold three countries among other
+    rows, but one leaf that has none. The aggregated costs of the leaf whose costs end in
+    2020 end there too, and one leaf has an aggregated projection that ends in 2020.
     """
     rng = np.random.default_rng(15)
     store = projection_store["store"].parent / "mortality"
@@ -390,6 +398,20 @@ def mortality_store(projection_store) -> dict:
                 folder / name, ["costs_lb", "costs_ub"] if costs else ["rebased"], years,
                 STORE_REGIONS, rng, scale=1.0 if costs else 1e-4,
                 labels=not (costs and leaf == COSTS_UNLABELLED),
+            )
+    for leaf in leaves:
+        if leaf == MORTALITY_NO_AGGREGATED or leaf[0] == "batch15":
+            continue
+        for name in MORTALITY_FILES:
+            costs = name.endswith("-costs.nc4")
+            ends_early = (costs and leaf == COSTS_END_EARLY) or (
+                name == MORTALITY_FILES[0] and leaf == MORTALITY_AGGREGATED_ENDS_EARLY
+            )
+            write_leaf_file(
+                store.joinpath(*leaf) / name.replace(".nc4", "-aggregated.nc4"),
+                ["costs_lb", "costs_ub"] if costs else ["rebased"],
+                range(2008, 2021) if ends_early else range(2008, 2022),
+                AGGREGATED_ROWS, rng, scale=1.0 if costs else 1e-4,
             )
     return {**projection_store, "store": store, "leaves": leaves}
 

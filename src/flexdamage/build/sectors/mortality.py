@@ -14,6 +14,13 @@ A year one of them lacks is missing in the outcome, and the leaf keeps its
 other years. The costs file may list its regions without labels: they are
 then taken in the order of the other two files.
 
+A leaf also holds the projection's own aggregation of the three files, named
+with -aggregated before the extension. The tables by country take the outcome
+of a country from those, with the same arithmetic: a country is a row whose
+code has no dot and is not a FUND group. There a year the costs file lacks
+adds no cost, and a leaf whose projection or historical file lacks a year
+asked for is left out, as is one without the three files.
+
 valued. The store is a folder of zarr stores, mortality_damages_batch<N>.zarr,
 one per batch, each on the dimensions gcm, batch, ssp, rcp, model, year,
 region, scaling and valuation, in 2019 USD of the region. A leaf is one member
@@ -35,7 +42,7 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 import numpy as np
 import pandas as pd
 
-from ..covariates import IAM_NAMES
+from ..covariates import IAM_NAMES, is_country
 from ..leaves import _text, leaf_years, read_leaf
 
 NAME = "mortality"
@@ -61,6 +68,13 @@ FILES = {
         "Agespec_interaction_response-combined-costs.nc4",
     ),
     "valued": (),
+}
+
+# The layers whose leaves hold the countries, and the files that hold them, in the order
+# of FILES
+COUNTRY_LAYERS = ("physical",)
+COUNTRY_FILES = {
+    "physical": tuple(name.replace(".nc4", "-aggregated.nc4") for name in FILES["physical"]),
 }
 
 # The valued stores: their names, their dimensions in order, their variables, and the
@@ -315,3 +329,75 @@ def leaf_values(
         raise ValueError(f"{costs_file} of {leaf} lists other regions than {plain_file}")
     value = (plain + costs / PER_100000) - hist
     return regions, {outcome: value for outcome in outcomes}
+
+
+@lru_cache(maxsize=8)
+def _countries_of_tree(tree: str, leaf: str, layer: str) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Return which rows of the aggregated files of a tree are countries, and their codes.
+
+    The labels are read from one leaf: the files of a tree list the same rows.
+    """
+    labels = read_leaf(Path(leaf) / COUNTRY_FILES[layer][0], [], [YEARS[0]])[0]
+    mask = np.array([is_country(label) for label in labels], dtype=bool)
+    if not mask.any():
+        raise ValueError(f"No country among the rows of {COUNTRY_FILES[layer][0]} of {leaf}")
+    return mask, labels[mask]
+
+
+def country_values(
+    leaf: Union[str, Path],
+    layer: str,
+    years: Sequence[int],
+    outcomes: Optional[Sequence[str]] = None,
+    labels: bool = True,
+) -> Optional[Tuple[np.ndarray, Dict[str, np.ndarray]]]:
+    """
+    Return the outcome of one leaf of the physical layer by country, from its aggregated files.
+
+    Parameters
+    ----------
+    leaf : str or Path
+        Folder of the leaf.
+    layer : str
+        physical.
+    years : sequence of int
+        Years of the arrays.
+    outcomes : sequence of str, optional
+        Outcomes to return, all of the layer if not given.
+    labels : bool
+        Return the codes of the countries.
+
+    Returns
+    -------
+    tuple, or None
+        The codes of the countries in the order of the files (empty when not
+        asked for), and the outcome as a float32 array (year, country). None
+        when the leaf lacks one of the aggregated files, or when the one of
+        the projection or of the historical climate lacks a year asked for.
+    """
+    if layer not in COUNTRY_LAYERS:
+        raise ValueError(f"The leaves of the {layer} layer of mortality hold no countries")
+    known = list(COLUMNS[layer].values())
+    outcomes = list(outcomes) if outcomes is not None else known
+    unknown = sorted(set(outcomes) - set(known))
+    if unknown:
+        raise ValueError(f"The mortality leaves have no outcome {unknown} in the {layer} layer")
+    plain_file, hist_file, costs_file = (Path(leaf) / name for name in COUNTRY_FILES[layer])
+    if not all(path.exists() for path in (plain_file, hist_file, costs_file)):
+        return None
+    asked = [int(year) for year in years]
+    if any(set(asked) - set(leaf_years(path).tolist()) for path in (plain_file, hist_file)):
+        return None
+    # The tree of a leaf is five folders above it
+    mask, countries = _countries_of_tree(str(Path(leaf).parents[4]), str(leaf), layer)
+    plain = read_leaf(plain_file, ["rebased"], years, labels=False)[1]["rebased"]
+    hist = read_leaf(hist_file, ["rebased"], years, labels=False)[1]["rebased"]
+    costs = read_leaf(costs_file, ["costs_ub"], years, labels=False)[1]["costs_ub"]
+    if not plain.shape[1] == hist.shape[1] == costs.shape[1] == len(mask):
+        raise ValueError(f"The aggregated files of {leaf} do not list the rows of its tree")
+    # A year the costs file lacks adds no cost
+    absent = ~np.isin(asked, leaf_years(costs_file))
+    costs = np.where(absent[:, None], np.float32(0), costs[:, mask])
+    value = (plain[:, mask] + costs / PER_100000) - hist[:, mask]
+    return (countries if labels else np.array([], dtype=str)), {name: value for name in outcomes}
