@@ -213,7 +213,7 @@ class TestEnergyDraws:
         entry = build(energy_store, folder, layer="valued")
         prices = pd.read_parquet(folder / "prices.parquet")
 
-        assert entry["units"] == "dollars per person per year" and entry["per_person"] is False
+        assert entry["units"] == "2005 USD per person per year" and entry["per_person"] is False
         assert list(entry["outcomes"]) == list(energy.COLUMNS["valued"])
         assert entry["sources"]["prices"]["path"] == str(energy_store["prices"])
         assert len(entry["sources"]["prices"]["sha256"]) == 64

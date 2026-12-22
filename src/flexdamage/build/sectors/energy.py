@@ -13,7 +13,7 @@ physical. The outcome of a fuel is the first file less the second, per impact
 region and year, in float32, and the total is the sum of the two fuels.
 
 valued. The outcome of a fuel is the physical one times the price of the fuel
-in the country of the region and the year, in dollars per person, in float64,
+in the country of the region and the year, in 2005 USD per person, in float64,
 and the total is the sum of the two fuels, each at its own price. The prices
 are a source of the build, which keeps them in the draws folder. A region
 whose country has no price has no value.
@@ -83,7 +83,7 @@ COLUMNS = {
 
 UNITS = {
     "physical": "kWh per person per year",
-    "valued": "dollars per person per year",
+    "valued": "2005 USD per person per year",
 }
 
 # The outcomes of the files are per person already

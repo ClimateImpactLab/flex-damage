@@ -123,7 +123,7 @@ class TestValuationDraws:
         regions = pd.read_parquet(temp_dir / "draws" / "regions.parquet")
 
         assert (entry["sector"], entry["layer"], entry["files"]) == ("agriculture_value", "valued", [AGVAL_FILE])
-        assert entry["units"] == "dollars per person per year" and entry["per_person"] is True
+        assert entry["units"] == "2005 USD per person per year" and entry["per_person"] is True
         assert entry["outcomes"] == {COLUMN: VARIABLE}
         assert (entry["leaves"], entry["leaves_used"], entry["groups"], entry["regions"]) == (72, 45, 6, 6)
         not_used = entry["leaves_not_used"]

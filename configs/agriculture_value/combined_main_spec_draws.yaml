@@ -15,8 +15,8 @@ sector:
   name: agriculture_value
   subsector: combined_main_spec_draws
   layer: valued
-  units: "dollars per person per year"
-  units_description: "Change in welfare from agriculture (six crops) attributable to climate change, in dollars per person per year. Negative is a loss. Fitted on SSP2 and SSP3. SSP4 is left out because its valuation in the source data is not usable."
+  units: "2005 USD per person per year"
+  units_description: "Change in welfare from agriculture (six crops) attributable to climate change, in 2005 USD per person per year. Negative is a loss. Fitted on SSP2 and SSP3. SSP4 is left out because its valuation in the source data is not usable."
   methodology_ref: "Agriculture main_spec (epsilon_S=0.1, epsilon_D=-0.04, trading-partner markets, ag-share GDP + 10% topcode, varietal switching, CO2 fert on, full adaptation). headline scenario for Tables S15/S16, Fig 3D"
   adaptation: fulladapt
 

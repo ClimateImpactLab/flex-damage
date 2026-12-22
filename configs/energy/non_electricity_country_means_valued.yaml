@@ -10,8 +10,8 @@ sector:
   name: energy
   subsector: non_electricity_country_means
   layer: valued
-  units: "dollars per person per year"
-  units_description: "Change in spending on energy per person (other fuels) attributable to climate change, at prices that grow 1.4 percent a year. The currency year of the prices is not established."
+  units: "2005 USD per person per year"
+  units_description: "Change in spending on energy per person (other fuels) attributable to climate change, at prices that grow 1.4 percent a year. In 2005 USD per person per year."
   methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
   adaptation: fulladapt
   resolution: country
