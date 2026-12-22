@@ -9,8 +9,9 @@ For every dataset of every run, from the files under PLACE/parameters/<run>:
   - its input is listed in MANIFEST.json of the inputs;
   - the parameters file has its 13 columns, 19 rows per region and no cell
     that is not a number;
-  - a dataset fitted on every draw has the gamma of the same dataset on
-    means, and keeps the gamma fitted on the draws beside it;
+  - a dataset fitted on every draw has the gamma, its standard error and
+    its 19 quantiles of the same dataset on means, and keeps the gamma
+    fitted on the draws beside it;
   - the unit class of gamma and whether it is flagged, as a reading.
 
 Then whether the runs of a dataset have the same fitted gamma, and by
@@ -47,6 +48,23 @@ def twin_name(name):
     return None
 
 
+def twin_problems(results, of_means, means):
+    """
+    Return the problems of the results of a dataset fitted on every draw
+    beside those of the same dataset on means, None when they are not there.
+    """
+    of_means = of_means or {}
+    problems = []
+    for key, said in (("gamma", "gamma"), ("gamma_se", "the standard error of gamma")):
+        if key not in of_means or results.get(key) != of_means[key]:
+            problems.append(f"{said} {results.get(key)} is not that of {means} ({of_means.get(key)})")
+    if "gamma_quantiles" not in of_means or results.get("gamma_quantiles") != of_means["gamma_quantiles"]:
+        problems.append(f"the quantiles of gamma are not those of {means}")
+    if (results.get("gamma_fitted") or {}).get("gamma") is None:
+        problems.append("no gamma fitted on the draws")
+    return problems
+
+
 def check(place, version, runs, manifest, names):
     """Return the lines of the report and whether a dataset has a problem."""
     import pandas as pd
@@ -76,17 +94,12 @@ def check(place, version, runs, manifest, names):
             means = twin_name(name)
             if means:
                 twin = folder / f"{means}__global_results.json"
-                twin_gamma = json.loads(twin.read_text())["gamma"] if twin.exists() else None
-                if twin_gamma is None or results["gamma"] != twin_gamma:
-                    problems.append(
-                        f"gamma {results['gamma']} is not that of {means} ({twin_gamma})"
-                    )
-                if (results.get("gamma_fitted") or {}).get("gamma") is None:
-                    problems.append("no gamma fitted on the draws")
+                of_means = json.loads(twin.read_text()) if twin.exists() else None
+                problems += twin_problems(results, of_means, means)
             fitted = results.get("gamma_fitted") or results
             gammas.setdefault(name, {})[run] = fitted["gamma"]
             if "gamma_fitted" in results:
-                notes.append(f"gamma fixed at {results['gamma']:g}")
+                notes.append(f"gamma fixed at {results['gamma']:g}, SE {results['gamma_se']:.2g}")
 
             per_region = table.groupby("region").size()
             if list(table.columns) != COLUMNS:

@@ -11,8 +11,8 @@ unless:
   - the runs hold the same datasets;
   - every dataset of a run was fitted with the constraint preset of the run;
   - no cell of a parameters file is empty or not a number;
-  - a dataset fitted on every draw has the gamma of the same dataset on
-    means in the same run;
+  - a dataset fitted on every draw has the gamma and its standard error of
+    the same dataset on means in the same run;
   - the parameters folder of a run holds no dataset that is not of this
     release.
 
@@ -107,11 +107,13 @@ def problems_of(records, runs, place):
                     if count:
                         problems.append(f"{run} {name}: {count} cells are not a number")
             means = twin_name(name)
-            if means and means in found and found[means][1]["gamma"] != record["gamma"]:
-                problems.append(
-                    f"{run} {name}: gamma {record['gamma']} is not that of {means} "
-                    f"({found[means][1]['gamma']})"
-                )
+            if means and means in found:
+                for key, said in (("gamma", "gamma"), ("gamma_se", "the standard error of gamma")):
+                    if found[means][1][key] != record[key]:
+                        problems.append(
+                            f"{run} {name}: {said} {record[key]} is not that of {means} "
+                            f"({found[means][1][key]})"
+                        )
             elif means and means not in found:
                 problems.append(f"{run} {name}: {means} is not in the run")
         folder = Path(place) / "parameters" / run

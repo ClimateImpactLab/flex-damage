@@ -10,8 +10,10 @@ no folder of its own. The variant is that config with:
   - output.parameters_dir and output.results_dir in the folder of the fit;
   - the name and the description of the run;
   - the constraint preset of the run (none or bounds);
-  - for a dataset fitted on every draw, estimation.gamma.fixed at the gamma
-    of the same dataset fitted on means, read from the record of that fit.
+  - for a dataset fitted on every draw, estimation.gamma.fixed and fixed_se
+    at the gamma and its standard error of the same dataset fitted on means,
+    read from the record of that fit. Its 19 quantiles of gamma are then
+    those of the dataset on means.
 
 Usage: variant.py --config CONFIG --run RUN --preset PRESET --version VERSION
                   --inputs DIR --folder DIR --out FILE [--gamma-from FIT_JSON]
@@ -32,8 +34,11 @@ WHAT = {
 }
 
 
-def variant_of(config, run, preset, inputs, folder, gamma=None):
-    """Return the config of one run. Raise ValueError if the config cannot be one."""
+def variant_of(config, run, preset, inputs, folder, gamma=None, gamma_se=None):
+    """
+    Return the config of one run. gamma and gamma_se, given together, are
+    fixed in it. Raise ValueError if the config cannot be one.
+    """
     source = str(config["data"]["source"])
     if Path(source).is_absolute():
         raise ValueError(f"data.source is a fixed path: {source}")
@@ -54,8 +59,11 @@ def variant_of(config, run, preset, inputs, folder, gamma=None):
     elif preset != "bounds":
         raise ValueError(f"estimation.constraints is a list, which has no preset {preset}")
 
+    if (gamma is None) != (gamma_se is None):
+        raise ValueError("a gamma is fixed with its standard error: one of the two is not given")
     if gamma is not None:
         config["estimation"]["gamma"]["fixed"] = gamma
+        config["estimation"]["gamma"]["fixed_se"] = gamma_se
     return config
 
 
@@ -68,17 +76,22 @@ def main():
     parser.add_argument("--inputs", required=True, help="Inputs folder of the release")
     parser.add_argument("--folder", required=True, help="Folder of the fit")
     parser.add_argument("--out", required=True, help="Variant to write")
-    parser.add_argument("--gamma-from", help="Record of the fit on means whose gamma is fixed")
+    parser.add_argument(
+        "--gamma-from", help="Record of the fit on means whose gamma and standard error are fixed"
+    )
     args = parser.parse_args()
 
     config = yaml.safe_load(Path(args.config).read_text())
-    gamma, said = None, ""
+    gamma, gamma_se, said = None, None, ""
     if args.gamma_from:
         record = json.loads(Path(args.gamma_from).read_text())
-        gamma = record["gamma"]
-        said = f"# Gamma is fixed at the gamma of {record['name']}, {record['run']} run\n"
+        gamma, gamma_se = record["gamma"], record["gamma_se"]
+        said = (
+            f"# Gamma and its standard error are fixed at those of {record['name']}, "
+            f"{record['run']} run\n"
+        )
     try:
-        variant = variant_of(config, args.run, args.preset, args.inputs, args.folder, gamma)
+        variant = variant_of(config, args.run, args.preset, args.inputs, args.folder, gamma, gamma_se)
     except (KeyError, ValueError) as error:
         print(f"REFUSED: {args.config}: {error}", file=sys.stderr)
         return 2
@@ -89,7 +102,8 @@ def main():
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text)
-    print(f"{out}: preset {args.preset}" + (f", gamma fixed at {gamma!r}" if gamma is not None else ""))
+    fixed = f", gamma fixed at {gamma!r}, its standard error at {gamma_se!r}" if gamma is not None else ""
+    print(f"{out}: preset {args.preset}" + fixed)
     return 0
 
 

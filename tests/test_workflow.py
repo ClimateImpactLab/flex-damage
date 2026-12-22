@@ -17,6 +17,7 @@ import yaml
 ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT / "workflow" / "scripts"))
 
+import check  # noqa: E402
 import compare  # noqa: E402
 import finalize  # noqa: E402
 import hash_input  # noqa: E402
@@ -609,10 +610,35 @@ class TestVariant:
         assert made["run"]["name"] == f"energy_total_{label}"
 
     def test_gamma_of_the_fit_on_means_is_fixed(self):
-        """Test that a variant on draws takes the gamma it is given."""
-        made = variant.variant_of(self.config(), "unconstrained", "none", "/in", "/out", gamma=0.25)
+        """Test that a variant on draws takes the gamma and the standard error it is given."""
+        made = variant.variant_of(self.config(), "unconstrained", "none", "/in", "/out", gamma=0.25, gamma_se=0.03)
 
         assert made["estimation"]["gamma"]["fixed"] == 0.25
+        assert made["estimation"]["gamma"]["fixed_se"] == 0.03
+
+    def test_gamma_without_its_standard_error_is_refused(self):
+        """Test that a gamma given without its standard error raises ValueError."""
+        with pytest.raises(ValueError, match="with its standard error"):
+            variant.variant_of(self.config(), "unconstrained", "none", "/in", "/out", gamma=0.25)
+
+    def test_variant_on_draws_has_the_gamma_of_the_record_of_the_means(self, tmp_path):
+        """Test that the variant written from the record of a fit on means fixes its gamma and standard error."""
+        from flexdamage.config import GammaSettings
+
+        record = {"name": "energy__total_country_means__physical", "run": "unconstrained",
+                  "gamma": 0.3307810739935194, "gamma_se": 1.25e-05}
+        (tmp_path / "fit.json").write_text(json.dumps(record))
+        code, text = script(
+            "variant.py", "--config", CONFIGS / "energy" / "total_country_draws.yaml", "--run", "unconstrained",
+            "--preset", "none", "--version", "2.1.0", "--inputs", tmp_path / "inputs", "--folder", tmp_path / "fit",
+            "--out", tmp_path / "variant.yaml", "--gamma-from", tmp_path / "fit.json",
+        )
+        assert code == 0, text
+        written = (tmp_path / "variant.yaml").read_text()
+        settings = GammaSettings(**yaml.safe_load(written)["estimation"]["gamma"])
+
+        assert (settings.fixed, settings.fixed_se) == (record["gamma"], record["gamma_se"])
+        assert "those of energy__total_country_means__physical, unconstrained run" in written
 
     def test_fixed_path_is_refused(self):
         """Test that a config whose input is a fixed path raises ValueError."""
@@ -724,7 +750,7 @@ class TestFinalize:
                     path.write_text("region,gamma,alpha\nR1,0.3,1.5\n" if kind.endswith(".csv") else "{}")
                     files[kind] = {"file": path.name, "bytes": path.stat().st_size,
                                    "sha256": finalize.sha256(path)}
-                record = {"name": name, "run": run, "gamma": 0.3, "files": files,
+                record = {"name": name, "run": run, "gamma": 0.3, "gamma_se": 0.02, "files": files,
                           "preset": "none" if run == "unconstrained" else "bounds"}
                 (folder / "fit.json").write_text(json.dumps(record))
                 records.append((folder / "fit.json", record))
@@ -773,20 +799,57 @@ class TestFinalize:
 
         assert any("fitted with the preset none" in problem for problem in problems)
 
-    def test_gamma_on_draws_must_be_that_on_means(self, tmp_path):
-        """Test that a dataset on draws with another gamma than its dataset on means gives a problem."""
+    @pytest.mark.parametrize("key, said", [("gamma", "gamma"), ("gamma_se", "the standard error of gamma")])
+    def test_gamma_on_draws_must_be_that_on_means(self, tmp_path, key, said):
+        """Test that a dataset on draws with another gamma or standard error than its dataset on means gives a problem."""
         names = ("energy__total_country_means__physical", "energy__total_country_draws__physical")
         records = self.fits(tmp_path, names=names)
-        records[1][1]["gamma"] = 0.31
+        assert finalize.problems_of(records, self.RUNS, tmp_path / "place")[0] == []
+        records[1][1][key] = 0.31
         problems, _ = finalize.problems_of(records, self.RUNS, tmp_path / "place")
 
-        assert any("is not that of energy__total_country_means__physical" in problem for problem in problems)
+        assert any(
+            f"{said} 0.31 is not that of energy__total_country_means__physical" in problem for problem in problems
+        )
 
     def test_twin_name(self):
         """Test the name of the dataset on means of a dataset on draws, by country and by impact region."""
         assert finalize.twin_name("energy__total_country_draws__valued") == "energy__total_country_means__valued"
         assert finalize.twin_name("labor__combined_draws__physical") == "labor__combined__physical"
         assert finalize.twin_name("labor__combined__physical") is None
+
+
+class TestCheck:
+    """Tests for the check of a dataset on draws beside its dataset on means."""
+
+    MEANS = "energy__total_country_means__physical"
+
+    def results(self, **changed):
+        found = {"gamma": 0.3, "gamma_se": 0.02, "gamma_quantiles": [0.27, 0.3, 0.33],
+                 "gamma_fitted": {"gamma": 0.28, "gamma_se": 0.05}}
+        return {**found, **changed}
+
+    def test_dataset_on_draws_with_the_gamma_of_its_means_passes(self):
+        """Test that the gamma, the standard error and the quantiles of the dataset on means give no problem."""
+        of_means = {key: value for key, value in self.results().items() if key != "gamma_fitted"}
+
+        assert check.twin_problems(self.results(), of_means, self.MEANS) == []
+
+    @pytest.mark.parametrize("changed, said", [
+        ({"gamma": 0.31}, "gamma 0.31 is not that of"),
+        ({"gamma_se": 0.0}, "the standard error of gamma 0.0 is not that of"),
+        ({"gamma_quantiles": [0.3, 0.3, 0.3]}, "the quantiles of gamma are not those of"),
+        ({"gamma_fitted": None}, "no gamma fitted on the draws"),
+    ])
+    def test_dataset_on_draws_that_differs_from_its_means_has_a_problem(self, changed, said):
+        """Test that another gamma, standard error or quantiles than the dataset on means is a problem."""
+        problems = check.twin_problems(self.results(**changed), self.results(), self.MEANS)
+
+        assert len(problems) == 1 and said in problems[0]
+
+    def test_dataset_on_draws_without_its_means_has_a_problem(self):
+        """Test that a dataset on draws whose dataset on means is not there has three problems."""
+        assert len(check.twin_problems(self.results(), None, self.MEANS)) == 3
 
 
 class TestCompare:
