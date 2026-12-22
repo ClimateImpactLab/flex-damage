@@ -567,14 +567,14 @@ class TestRequest:
         ("energy", "total", "valued"),
     ])
     def test_fit_by_impact_region_on_every_draw_asks_one_node(self, sector, subsector, layer):
-        """Test that the repository asks 64 CPUs, 240 GB and 33 workers for these fits, on cil."""
+        """Test that the repository asks 64 CPUs, 240 GB, 8 hours and 33 workers for these fits, on cil."""
         resources = yaml.safe_load((ROOT / "workflow" / "config" / "resources.yaml").read_text())
         asked = release.request(resources, "fit", dataset(sector, subsector, layer, sample="draws"))
         again = release.request(resources, "fit", dataset(sector, subsector, layer, sample="draws"), 2)
 
         assert (asked["cpus"], asked["mem_gb"], asked["workers"]) == (64, 240, 33)
-        assert asked["partition"] == "cil" and asked["runtime"] == 60
-        assert (again["mem_gb"], again["partition"]) == (250, "cil")
+        assert asked["partition"] == "cil" and asked["runtime"] == 8 * 60
+        assert (again["mem_gb"], again["partition"], again["runtime"]) == (250, "cil", 8 * 60)
 
     def test_resources_of_the_repository_hold_every_job(self, datasets):
         """Test that every fit of the release has a partition on each of its attempts."""
