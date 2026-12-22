@@ -40,13 +40,17 @@ step and keeps a record of each.
 | `variant` | dataset and run | writes the config of the fit: the config of the repository with the inputs folder, the folder of the fit and the constraints of the run |
 | `fit` | dataset and run | runs the pipeline and writes `fit.json`, the record of the fit |
 | `finalize` | release | places the files of every fit in `parameters/<run>/` |
-| `check` | release | checks the files, their names, the version and the gamma of each dataset in both runs |
+| `check` | release | checks the files, their names, the version and the gamma of each dataset in both runs. A dataset on draws must have the gamma, the standard error and the quantiles of its dataset on means |
 | `compare` | release | writes the largest difference of every quantity from the earlier release |
 | `archive` | release | builds the two archives, their readme and their manifest |
 | `record` | release | gathers the time and memory of every job, the versions and the table of the datasets |
 
-A dataset fitted on every draw takes its gamma from the same dataset fitted on
-means in the same run, so that fit comes first.
+A dataset fitted on every draw takes its gamma and its standard error from the
+same dataset fitted on means in the same run, so that fit comes first. The
+workflow writes them over `estimation.gamma.fixed` and `fixed_se` of its
+config, so its 19 quantiles of gamma are those of the dataset on means. The
+values in a config of the repository are read only by a fit run outside the
+workflow.
 
 By country, a fit on every draw reads a table per draw, removed when the fits
 that read it have ended. Release 2.0.0 did not keep its own, so until they are

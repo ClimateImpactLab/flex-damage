@@ -81,7 +81,10 @@ that $\gamma$ is an elasticity, and the rows with a zero outcome that the
 trim leaves are dropped. The default of the code, `levels`, runs it on
 the outcome in levels.
 `estimation.gamma.fixed` sets the $\gamma$ of the regional step and
-reports the fitted value beside it. With a `cluster` column in the input
+reports the fitted value beside it. Its 19 quantiles all equal that value,
+unless `estimation.gamma.fixed_se` gives its standard error: they then come
+from $N(\gamma, SE)$ with the two values given, and the regional step runs
+at each of them, as for a fitted $\gamma$. With a `cluster` column in the input
 the standard error is clustered by that column. With a
 `comparison_temperature` column the regression is run a second time with
 the bins of that column, and its $\gamma$ is reported beside the main one.

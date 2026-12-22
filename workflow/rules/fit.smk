@@ -3,9 +3,10 @@
 # A fit that reads a draws folder maps its tasks with the workers of its request, in a run folder
 # of its own beside its record, so that a job submitted again goes on from its last round.
 #
-# A dataset fitted on every draw takes its gamma from the same dataset fitted on means in the same
-# run, so its variant waits for that fit. Two fits of one gamma can differ in their last digits, and
-# a parameters folder must hold one gamma for a dataset on means and on draws.
+# A dataset fitted on every draw takes its gamma and its standard error from the same dataset
+# fitted on means in the same run, so its variant waits for that fit. Two fits of one gamma can
+# differ in their last digits, and a parameters folder must hold one gamma, with one set of
+# quantiles, for a dataset on means and on draws.
 
 
 def variant_inputs(wildcards):

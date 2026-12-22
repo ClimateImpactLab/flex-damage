@@ -202,6 +202,7 @@ class TestPipeline:
         assert metadata["estimation"]["ridge_lambda"] == 1e-6
         assert metadata["estimation"]["gamma_dependent"] == "levels"
         assert metadata["estimation"]["gamma_fixed"] is None
+        assert metadata["estimation"]["gamma_fixed_se"] is None
         assert metadata["estimation"]["gamma_bounds_class"] is None
         assert metadata["estimation"]["gamma_cluster"] == "fe_group + year"
         assert metadata["estimation"]["gamma_n_zero_dropped"] == 0
@@ -279,6 +280,29 @@ class TestPipeline:
         assert global_results["gamma_fitted"]["gamma"] != 0.5
         assert metadata["estimation"]["gamma_fixed"] == 0.5
         assert "fixed by the config" in readme
+
+    def test_pipeline_with_fixed_gamma_and_its_standard_error(self, test_config, temp_dir):
+        """Test that a fixed gamma given a standard error has a row per quantile of the two."""
+        test_config["estimation"]["gamma"].update(fixed=0.5, fixed_se=0.02)
+        config_path = temp_dir / "config.yaml"
+        config_path.write_text(yaml.dump(test_config))
+        summary = FlexDamagePipeline(config_path).run()
+
+        df = pd.read_csv(summary["output_csv"])
+        global_results = json.loads(Path(summary["output_global_json"]).read_text())
+        metadata = json.loads(Path(summary["output_metadata_json"]).read_text())
+        readme = (temp_dir / "test__synthetic__README.md").read_text()
+
+        quantiles = global_results["gamma_quantiles"]
+        assert len(set(quantiles)) == 5 and quantiles[2] == 0.5
+        for _, rows in df.groupby("region"):
+            assert rows["gamma"].tolist() == pytest.approx(quantiles)
+        assert global_results["gamma"] == 0.5
+        assert global_results["gamma_se"] == 0.02
+        assert global_results["gamma_fitted"]["gamma_se"] != 0.02
+        assert metadata["estimation"]["gamma_fixed"] == 0.5
+        assert metadata["estimation"]["gamma_fixed_se"] == 0.02
+        assert "fixed by the config with SE 0.02 (fitted:" in readme
 
     def test_pipeline_global_results_keys(self, test_config, synthetic_data, temp_dir):
         """Test that the global results gain keys only when an option of the gamma step is set."""

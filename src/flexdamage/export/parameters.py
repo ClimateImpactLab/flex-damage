@@ -216,6 +216,7 @@ def export_parameters(
             "gamma_backend": global_results.get("backend"),
             "gamma_dependent": global_results.get("dependent"),
             "gamma_fixed": config.estimation.gamma.fixed,
+            "gamma_fixed_se": config.estimation.gamma.fixed_se,
             "gamma_bounds_class": config.estimation.gamma.bounds.unit_class,
             "gamma_cluster": global_results.get("cluster"),
             "gamma_n_zero_dropped": global_results.get("n_zero_dropped"),
@@ -303,8 +304,9 @@ def _render_readme(filename_base: str, metadata: Dict, global_results: Dict) -> 
 
     fitted = global_results.get("gamma_fitted")
     if fitted:
+        given_se = f" with SE {gamma_se:.4g}" if gamma_se else ""
         gamma_line = (
-            f"- **Gamma:** {gamma:.6g}, fixed by the config "
+            f"- **Gamma:** {gamma:.6g}, fixed by the config{given_se} "
             f"(fitted: {fitted['gamma']:.6g}, SE: {fitted['gamma_se']:.4g})"
         )
     else:

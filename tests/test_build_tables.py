@@ -301,6 +301,38 @@ class TestMeans:
         assert fits["as_built"][1]["gamma"] == fits["with_empty_rows"][1]["gamma"]
         assert "ZZZ.9" not in set(fits["with_empty_rows"][0]["region"])
 
+    def test_fit_on_draws_keeps_the_quantiles_of_its_fit_on_means(
+        self, projection_store, test_config, temp_dir
+    ):
+        """Test that a fit on draws given the gamma and SE of its fit on means has its quantiles."""
+        made, _ = tables(projection_store, temp_dir / "tables", "means")
+        means = temp_dir / "means.parquet"
+        made[MEANS_FILES["ir"]].to_parquet(means, index=False)
+        build(projection_store, temp_dir / "draws")
+        columns = {"y": "labor_combined", "temperature": T[1], "income": "gdppc", "weight": "pop",
+                   "region": "region", "year": "year", "scenario_columns": ["rcp", "ssp"]}
+        gamma = test_config["estimation"]["gamma"]
+        gamma.update(dependent="log_abs", trim_percentile=0.05, n_quantiles=19)
+
+        test_config["data"] = {"source": str(means), "format": "parquet", "columns": columns}
+        on_means = run(test_config, temp_dir)
+        gamma.update(backend="sums", fixed=on_means[1]["gamma"], fixed_se=on_means[1]["gamma_se"])
+        draws = str(temp_dir / "draws")
+        test_config["data"] = {"source": draws, "format": "draws", "columns": columns}
+        on_draws = run(test_config, temp_dir)
+
+        quantiles = on_means[1]["gamma_quantiles"]
+        assert on_means[1]["gamma_se"] > 0 and len(set(quantiles)) == 19
+        assert on_draws[1]["gamma_quantiles"] == quantiles
+        assert on_draws[1]["gamma"] == on_means[1]["gamma"]
+        assert on_draws[1]["gamma_se"] == on_means[1]["gamma_se"]
+        assert on_draws[1]["gamma_fitted"]["gamma"] != on_means[1]["gamma"]
+        assert "gamma_fitted" not in on_means[1]
+        # The parameter files hold the same gamma in every row, written to 10 digits
+        assert on_draws[0]["region"].tolist() == on_means[0]["region"].tolist()
+        assert on_draws[0]["gamma"].tolist() == on_means[0]["gamma"].tolist()
+        assert on_draws[0]["gamma"].tolist() == pytest.approx(quantiles * 5, rel=1e-9)
+
     def test_entries_and_pool(self, projection_store, temp_dir):
         """Test the entry beside each table, and that a pool of workers writes the same tables."""
         one, entries = tables(projection_store, temp_dir / "one", "means")
