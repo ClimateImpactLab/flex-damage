@@ -1,7 +1,8 @@
 #!/usr/bin/env python
 """
-Build one draws folder of a release: the input of the datasets fitted by
-impact region on every draw.
+Build one input of a release from the projection store of its sector: a
+draws folder, the input of the datasets fitted by impact region on every
+draw, or the table by country on every draw.
 
 It calls the builder of the library of this checkout for a sector and a
 layer, which lists the leaves of the projection store and writes the folder:
@@ -10,19 +11,28 @@ entry draws.json, and the prices when the layer is valued at prices. The rows
 of the leaves are not copied: a fit reads them from the store. Then it checks
 that the folder holds the files the workflow names as the outputs of the job.
 
-With --climate-sha256 the temperature file must have that sha256: the folder
-is not built from another file.
+With --target country-draws the builder writes the table by country on every
+draw instead, one row per scenario, batch, climate model, year and country.
+It is built in a folder beside --out, then --out is the table and --record
+the entry the builder wrote for it, which says what it was built from: the
+table is removed after its fits, the record is kept.
+
+With --climate-sha256 the temperature file must have that sha256: nothing is
+built from another file.
 
 Usage: build_draws.py --sector SECTOR --layer LAYER --store DIR --climate FILE
                       --econ PATH --weights DIR --out DIR [--cpus N]
                       [--years FIRST LAST] [--absent-as-zero] [--prices FILE]
                       [--climate-sha256 SHA256]
+       build_draws.py --target country-draws ... --out FILE --record FILE
 Exit: 0 written, 1 the temperature file is another, the builder failed or a
       file is missing.
 """
 
 import argparse
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -46,7 +56,14 @@ def main():
     parser.add_argument("--absent-as-zero", action="store_true", help="Passed to the builder")
     parser.add_argument("--prices", help="Prices file, for a layer valued at prices")
     parser.add_argument("--climate-sha256", help="The sha256 the temperature file must have")
+    parser.add_argument(
+        "--target", default="ir-draws", choices=["ir-draws", "country-draws"],
+        help="What is built: a draws folder, or the table by country on every draw",
+    )
+    parser.add_argument("--record", help="With country-draws: where the entry of the builder is kept")
     args = parser.parse_args()
+    if (args.target == "country-draws") != bool(args.record):
+        parser.error("--record goes with --target country-draws, and only with it")
 
     import flexdamage
     from flexdamage.build import draws
@@ -68,10 +85,15 @@ def main():
                 file=sys.stderr,
             )
             return 1
+    # A table is built in a folder of its own beside it, with the name the builder gives it
+    out = Path(args.out)
+    built_in = Path(str(out) + ".build") if args.target == "country-draws" else out
+    if built_in != out and built_in.exists():
+        shutil.rmtree(built_in)
     command = [
-        args.sector, "--layer", args.layer, "--target", "ir-draws", "--store", args.store,
+        args.sector, "--layer", args.layer, "--target", args.target, "--store", args.store,
         "--climate", args.climate, "--econ", args.econ, "--weights", args.weights,
-        "--out", args.out, "--workers", str(args.cpus),
+        "--out", str(built_in), "--workers", str(args.cpus),
     ]
     if args.years:
         command += ["--years", str(args.years[0]), str(args.years[1])]
@@ -86,7 +108,27 @@ def main():
     if code:
         return 1
 
-    out = Path(args.out)
+    if args.target == "country-draws":
+        from flexdamage.build import tables
+
+        table = built_in / tables.COUNTRY_DRAWS_FILE
+        record = built_in / (tables.COUNTRY_DRAWS_FILE + tables.ENTRY_SUFFIX)
+        missing = [path.name for path in (table, record) if not path.is_file()]
+        if missing:
+            print(f"FAILED: not written in {built_in}: {', '.join(missing)}", file=sys.stderr)
+            return 1
+        entry = json.loads(record.read_text())
+        kept = Path(args.record)
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(table, out)
+        os.replace(record, kept)
+        shutil.rmtree(built_in)
+        print(
+            f"DONE {out}: {entry['rows']:,} rows, {entry['leaves_used']:,} of {entry['leaves']:,} leaves, "
+            f"{entry['regions']:,} countries. Its record: {kept}"
+        )
+        return 0
+
     expected = release.DRAWS_FILES + ((release.PRICES_FILE,) if args.prices else ())
     missing = [name for name in expected if not (out / name).is_file()]
     if missing:

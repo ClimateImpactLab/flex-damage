@@ -19,7 +19,7 @@ sector:
   resolution: country
 
 data:
-  source: energy/valued/country_draws/energy_valued_country_draws_20261216-0240.parquet
+  source: energy/valued/country_draws/energy_country_draws.parquet
   format: parquet
   collapse_mc: false
   temperature_reference_period: [2001, 2010]

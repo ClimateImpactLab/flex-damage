@@ -33,7 +33,8 @@ step and keeps a record of each.
 
 | Rule | For each | What it does |
 |---|---|---|
-| `link_input` | input table | links the table of the earlier release into `inputs/` |
+| `link_input` | input table on means | links the table of the earlier release into `inputs/` |
+| `build_country_draws` | table by country on every draw | builds the table from the leaves of the projection store of a sector, and keeps the record of the builder |
 | `build_draws` | draws folder | lists and checks the leaves of the projection store of a sector and writes the folder the fits on every draw by impact region read |
 | `hash_input` | input table or draws folder | computes its sha256 and stops if it is not the one of the `MANIFEST.json` of the earlier release |
 | `manifest` | release | writes `inputs/MANIFEST.json` |
@@ -52,10 +53,14 @@ config, so its 19 quantiles of gamma are those of the dataset on means. The
 values in a config of the repository are read only by a fit run outside the
 workflow.
 
-By country, a fit on every draw reads a table per draw, removed when the fits
-that read it have ended. Release 2.0.0 did not keep its own, so until they are
-built again those datasets are left out, with `samples=means` or
-`resolutions=ir`.
+By country, a fit on every draw reads a table per draw, which
+`build_country_draws` writes under `inputs/` from the projection store of the
+sector, with `flexdamage-build --target country-draws`: one table a sector and
+a layer, and one a crop. The table is removed when the fits that read it have
+ended. The record of its builder is kept, and `MANIFEST.json` says from it what
+the table was built from: the store, the leaves used and left out, and the
+sources with their sha256. The tables on means are those of release 2.0.0,
+linked and checked against its `MANIFEST.json`.
 
 By impact region, a fit on every draw reads a draws folder (`data.format:
 draws`), which `build_draws` writes under `inputs/` from the projection store

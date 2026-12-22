@@ -19,7 +19,7 @@ sector:
   resolution: country
 
 data:
-  source: agriculture_value/valued/country_draws/agval_country_draws_20261217-0004.parquet
+  source: agriculture_value/valued/country_draws/agriculture_value_country_draws.parquet
   format: parquet
   collapse_mc: false
   temperature_reference_period: [2001, 2010]

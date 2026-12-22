@@ -440,6 +440,87 @@ class TestDrawsFolder:
         assert code == 1 and "has no outcome another" in text
         assert not (tmp_path / "entry.json").exists()
 
+    def test_tables_by_country_on_draws_are_built_from_the_stores_of_the_folders(self, datasets):
+        """Test that release.yaml builds the 15 tables by country on every draw, each from the store of its draws folder."""
+        config = yaml.safe_load((ROOT / "workflow" / "config" / "release.yaml").read_text())
+        tables = release.draws_tables(datasets, config["build"], config["climate"])
+        folders = release.draws_folders(datasets, config["build"], config["climate"])
+        by_kind = {(f["sector"], f["layer"], f["store"]): f for f in folders.values()}
+
+        assert len(tables) == 15
+        assert all(source.endswith(release.TABLE_ENDING) for source in tables)
+        assert {(t["sector"], t["layer"], t["store"]) for t in tables.values()} == set(by_kind)
+        assert all(t == by_kind[t["sector"], t["layer"], t["store"]] for t in tables.values())
+        assert tables["agriculture/physical/country_draws/wheat_winter_country_draws.parquet"]["store"].endswith(
+            "/wheat_winter-2025_1pct_winsorization/montecarlo"
+        )
+
+    def test_table_by_country_on_draws_with_another_name_raises(self, tmp_path):
+        """Test that a table whose name does not give its store stops the release."""
+        release_config(tmp_path, "combined_country_means", source="labor/physical/country/labor.parquet")
+        release_config(tmp_path, "combined_country_draws", source="labor/physical/country_draws/draws_2026.parquet")
+
+        with pytest.raises(ValueError, match="draws_2026.parquet is not named <name>_country_draws.parquet"):
+            release.draws_tables(release.read_datasets(tmp_path), self.BUILD)
+
+    def test_table_by_country_on_draws_is_built_with_its_record(self, projection_store, tmp_path):
+        """Test that the table is written where the config names it, with the record of its builder, and has its entry."""
+        source = "labor/physical/country_draws/labor_country_draws.parquet"
+        table, record = tmp_path / "inputs" / source, tmp_path / "inputs" / ".entries" / (source + ".built.json")
+        release_config(tmp_path / "configs", "combined_country_means", source="labor/physical/country/labor.parquet")
+        release_config(
+            tmp_path / "configs", "combined_country_draws", source=source,
+            columns={"y": "labor_combined", "temperature": "temperature_anomaly_2001_2010", "income": "gdppc",
+                     "weight": "pop", "region": "region", "year": "year"},
+        )
+        right = hash_input.sha256(projection_store["climate"])
+        wrong = "0" * 64
+        code, text = self.build(
+            projection_store, table, "labor", "physical", "--target", "country-draws", "--record", record,
+            "--climate-sha256", wrong,
+        )
+        assert code == 1 and f"not the {wrong} of the release" in text and not table.parent.exists()
+        code, text = self.build(
+            projection_store, table, "labor", "physical", "--target", "country-draws", "--record", record,
+            "--climate-sha256", right,
+        )
+        assert code == 0, text
+        entry = ["hash_input.py", "--table", table, "--path", source, "--configs", tmp_path / "configs",
+                 "--not-kept", "--built", record]
+        taken, text = script(*entry, "--out", tmp_path / "entry.json", "--climate-sha256", right)
+        refused, why = script(*entry, "--out", tmp_path / "again.json", "--climate-sha256", wrong)
+        assert taken == 0, text
+        found = json.loads((tmp_path / "entry.json").read_text())
+
+        assert sorted(p.name for p in table.parent.iterdir()) == [table.name]
+        assert found["rows"] > 0 and found["kept"] is False
+        assert {"labor_combined", "temperature_anomaly_2001_2010", "batch", "gcm"} <= set(found["columns"])
+        assert found["built"]["target"] == "country-draws" and found["built"]["leaves_used"] > 0
+        assert set(found["built"]["sources"]) == {"climate", "econ", "weights"}
+        assert refused == 1 and "the table was built from a temperature file" in why
+
+    def test_record_goes_with_the_table_alone(self, projection_store, tmp_path):
+        """Test that the build of a draws folder takes no record, and that of a table asks for one."""
+        with_record = self.build(projection_store, tmp_path / "draws", "labor", "physical", "--record", "r.json")
+        without = self.build(projection_store, tmp_path / "table.parquet", "labor", "physical", "--target", "country-draws")
+
+        assert with_record[0] == 2 and without[0] == 2
+        assert not (tmp_path / "draws").exists() and not (tmp_path / "table.parquet").exists()
+
+    def test_table_of_the_jobs_has_the_build_of_the_tables_by_country(self, tmp_path):
+        """Test that the table of the jobs has one build per table by country on every draw, unless they are made up."""
+        source = "labor/physical/country_draws/labor_country_draws.parquet"
+        release_config(tmp_path, "combined_country_means", source="labor/physical/country/labor.parquet")
+        release_config(tmp_path, "combined_country_draws", source=source)
+        resources = yaml.safe_load((ROOT / "workflow" / "config" / "resources.yaml").read_text())
+        found = release.read_datasets(tmp_path)
+        rows = jobs.rows_of(found, resources, ["unconstrained"], tmp_path, False)
+        made_up = jobs.rows_of(found, resources, ["unconstrained"], tmp_path, False, made_up=True)
+
+        assert [row["rule"] for row in rows if row["dataset"] == source] == ["build_country_draws", "hash_input"]
+        assert [row["rule"] for row in made_up if row["dataset"] == source] == ["hash_input"]
+        assert release.request(resources, "build_country_draws")["partition"] == "caslake"
+
     def test_table_of_the_jobs_has_the_build(self, configs, tmp_path):
         """Test that the table of the jobs has one build per draws folder, before its entry."""
         resources = yaml.safe_load((ROOT / "workflow" / "config" / "resources.yaml").read_text())

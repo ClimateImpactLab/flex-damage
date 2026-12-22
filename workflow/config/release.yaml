@@ -32,24 +32,27 @@ formats: []
 # its Slurm plugin need. Empty: the Python that runs Snakemake
 python:
 
-# The tables that do not change are linked to this folder, and their sha256
-# must be the one of its MANIFEST.json
+# The tables on means are linked to this folder, and their sha256 must be
+# the one of its MANIFEST.json. The tables by country on every draw are not
+# there: they are built from the projection stores below
 inputs:
   reference: /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs
 
-# The temperature file the draws folders are built from, with the anomaly of
-# each climate model and year, and its sha256. A folder is not built from a
-# file with another sha256, and one built from such a file stops the release.
+# The temperature file the draws folders and the tables by country on every
+# draw are built from, with the anomaly of each climate model and year, and
+# its sha256. Nothing is built from a file with another sha256, and a folder
+# or a table built from such a file stops the release.
 # A copy of the file elsewhere is given with climate=/path/to/file
 climate: /project/cil/gcp/flex_damage_funcs/inputs/gcm_temp_gmst_year_preind1986-2005.csv
 climate_sha256: fcff41ec714102c1de0673457b2775cbf8aedd1064cccd1796a9fb38a0e065ed
 
-# What else a draws folder is built from: the income store and the folder of
+# What else they are built from: the income store and the folder of
 # the weights of the climate models, shared by the sectors, and the
 # projection store of each sector. A value under a sector, or under a layer
 # of a sector, replaces the shared one, and so does a climate given here.
-# {name} in a store is the name of the draws folder without _ir_draws: the
-# crop, for the sector with a store a crop. prices is the file of the fuel
+# {name} in a store is the name of the draws folder without _ir_draws, or of
+# the table without _country_draws.parquet: the crop, for the sector with a
+# store a crop. prices is the file of the fuel
 # prices of a layer valued at prices. years (first and last) and
 # absent_as_zero are passed to the builder when given
 build:

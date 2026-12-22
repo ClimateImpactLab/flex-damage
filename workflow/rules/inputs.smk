@@ -2,7 +2,9 @@
 # for the tests, then its manifest entry, then the manifest.
 #
 # A table fitted on every draw is not kept: it is temp(), so it stays until the fits that read it
-# and its entry are done, and after a failure.
+# and its entry are done, and after a failure. It is by country, and built from the projection store
+# of its sector, as the draws folders are: the earlier release did not keep its own. The record of
+# its builder is kept beside its entry, and the entry says from it what the table was built from.
 #
 # A draws folder, the input of the fits by impact region on every draw, is built from the
 # projection store of its sector. It is kept: it lists the leaves and does not hold their rows.
@@ -20,11 +22,13 @@ REFERENCE = config.get("inputs", {}).get("reference")
 MADE_UP = release.as_flag(config.get("inputs", {}).get("made_up"))
 if not MADE_UP and not REFERENCE:
     raise ValueError("the config gives no inputs: inputs.reference, or inputs.made_up for the tests")
+TABLES = {} if MADE_UP else release.draws_tables(DATASETS, config.get("build"), config.get("climate"))
 
 MANIFEST = f"{INPUTS}/MANIFEST.json"
 TABLE = f"{INPUTS}/{{path}}"
 FOLDER = [f"{INPUTS}/{{path}}/{name}" for name in release.DRAWS_FILES]
 ENTRY = f"{INPUTS}/.entries/{{path}}.json"
+BUILT = f"{INPUTS}/.entries/{{path}}.built.json"
 
 
 def input_of(dataset):
@@ -37,6 +41,18 @@ def input_of(dataset):
 def among(paths):
     """Return the pattern of a wildcard that takes these paths and no other."""
     return "|".join(re.escape(path) for path in paths) or "nothing^"
+
+
+def build_options(found):
+    """Return the options of the builder that the config gives an input, as the command takes them."""
+    options = []
+    if found.get("years"):
+        options.append("--years {} {}".format(*release.as_list(found["years"])))
+    if release.as_flag(found.get("absent_as_zero")):
+        options.append("--absent-as-zero")
+    if found.get("prices"):
+        options.append("--prices " + shlex.quote(str(found["prices"])))
+    return " ".join(options)
 
 
 def means_of(wildcards):
@@ -112,26 +128,40 @@ else:
         shell:
             STEP + "ln -sfn {input:q} {output:q}"
 
-    rule link_draws:
-        input:
-            lambda wildcards: f"{Path(REFERENCE).absolute()}/{wildcards.path}",
+    rule build_country_draws:
         output:
-            temp(TABLE),
+            table=temp(TABLE),
+            record=BUILT,
         wildcard_constraints:
             path=among(SOURCES_DRAWS),
         log:
-            f"{LOGS}/link_input/{{path}}.log",
+            f"{LOGS}/build_country_draws/{{path}}.log",
         benchmark:
-            f"{BENCHMARKS}/link_input/{{path}}.tsv"
-        threads: 1
+            f"{BENCHMARKS}/build_country_draws/{{path}}.tsv"
+        threads: cpus("build_country_draws")
         resources:
+            mem_mb=ask("build_country_draws", "mem_mb"),
+            runtime=ask("build_country_draws", "runtime"),
+            slurm_partition=ask("build_country_draws", "partition"),
+            qos=ask("build_country_draws", "partition"),
             tries=lambda wildcards, attempt: attempt,
+        params:
+            sector=lambda wildcards: TABLES[wildcards.path]["sector"],
+            layer=lambda wildcards: TABLES[wildcards.path]["layer"],
+            store=lambda wildcards: TABLES[wildcards.path]["store"],
+            climate=lambda wildcards: TABLES[wildcards.path]["climate"],
+            econ=lambda wildcards: TABLES[wildcards.path]["econ"],
+            weights=lambda wildcards: TABLES[wildcards.path]["weights"],
+            options=lambda wildcards: build_options(TABLES[wildcards.path]),
+            sha256=CLIMATE_SHA256,
         shell:
-            STEP + "ln -sfn {input:q} {output:q}"
+            script("build_draws.py")
+            + "--target country-draws --sector {params.sector} --layer {params.layer} --store {params.store:q} "
+            "--climate {params.climate:q} --econ {params.econ:q} --weights {params.weights:q} "
+            "--out {output.table:q} --record {output.record:q} --cpus {threads} {params.options} {params.sha256}"
 
     localrules:
         link_input,
-        link_draws,
 
 
 rule build_draws:
@@ -211,6 +241,7 @@ rule hash_input:
     input:
         table=TABLE,
         means=means_of,
+        built=lambda wildcards: BUILT.format(path=wildcards.path) if wildcards.path in TABLES else [],
     output:
         ENTRY,
     wildcard_constraints:
@@ -229,12 +260,19 @@ rule hash_input:
     params:
         configs=CONFIGS,
         means=lambda wildcards, input: ("--means " + " ".join(shlex.quote(m) for m in input.means)) if input.means else "",
-        reference=f"--reference {shlex.quote(str(Path(REFERENCE).absolute()))}" if REFERENCE and not MADE_UP else "",
+        reference=lambda wildcards: (
+            f"--reference {shlex.quote(str(Path(REFERENCE).absolute()))}"
+            if REFERENCE and not MADE_UP and wildcards.path in SOURCES_KEPT
+            else ""
+        ),
         kept=lambda wildcards: "" if wildcards.path in SOURCES_KEPT else "--not-kept",
+        built=lambda wildcards, input: (
+            f"--built {shlex.quote(str(input.built))} {CLIMATE_SHA256}" if wildcards.path in TABLES else ""
+        ),
     shell:
         script("hash_input.py")
         + "--table {input.table:q} --path {wildcards.path:q} --configs {params.configs:q} --out {output:q} "
-        "{params.means} {params.reference} {params.kept}"
+        "{params.means} {params.reference} {params.kept} {params.built}"
 
 
 rule manifest:

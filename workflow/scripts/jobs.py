@@ -27,11 +27,17 @@ import release  # noqa: E402
 FIELDS = ["rule", "dataset", "run", "cpus", "workers", "mem_gb", "hours", "partition", "retries", "done"]
 
 
-def rows_of(datasets, resources, runs, work, compare):
-    """Return the lines of the table, in the order the jobs depend on each other."""
+def rows_of(datasets, resources, runs, work, compare, made_up=False):
+    """
+    Return the lines of the table, in the order the jobs depend on each other.
+    With made_up the tables are those of the tests, and none is built.
+    """
     rows = []
     for source in sorted({d["source"] for d in datasets if d["folder"]}):
         rows.append({**release.job_row(resources, "build_draws"), "dataset": source})
+    tables = {d["source"] for d in datasets if d["sample"] == "draws" and not d["folder"]}
+    for source in sorted(tables if not made_up else ()):
+        rows.append({**release.job_row(resources, "build_country_draws"), "dataset": source})
     for source in sorted({d["source"] for d in datasets}):
         rows.append({**release.job_row(resources, "hash_input"), "dataset": source})
     rows.append(release.job_row(resources, "manifest"))
@@ -60,6 +66,7 @@ def main():
     parser.add_argument("--resolutions", nargs="*", default=[], help="Resolutions asked, ir or country")
     parser.add_argument("--formats", nargs="*", default=[], help="Inputs asked, table or folder")
     parser.add_argument("--compare", action="store_true", help="The release is compared with an earlier one")
+    parser.add_argument("--made-up", action="store_true", help="The tables are those of the tests")
     args = parser.parse_args()
 
     resources = yaml.safe_load(Path(args.resources).read_text())
@@ -68,7 +75,7 @@ def main():
         args.formats,
     )
     try:
-        rows = rows_of(datasets, resources, args.runs, args.work, args.compare)
+        rows = rows_of(datasets, resources, args.runs, args.work, args.compare, args.made_up)
     except ValueError as error:
         print(f"STOPPED: {error}", file=sys.stderr)
         return 1

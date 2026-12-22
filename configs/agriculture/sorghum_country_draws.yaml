@@ -19,7 +19,7 @@ sector:
   resolution: country
 
 data:
-  source: agriculture/physical/country_draws/sorghum_country_draws_20261215-0050.parquet
+  source: agriculture/physical/country_draws/sorghum_country_draws.parquet
   format: parquet
   collapse_mc: false
   temperature_reference_period: [2001, 2010]
