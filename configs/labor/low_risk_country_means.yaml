@@ -43,6 +43,9 @@ estimation:
     method: fixed_effects
     dependent: log_abs
     backend: pyfixest
+    # Fixed at 0 by construction. The labor model does not interact the response
+    # with income, so the minutes lost per worker of a risk group do not change
+    # with income.
     fixed: 0.0
     temperature_bins: 0.5
     cluster_se: true

@@ -135,16 +135,21 @@ class TestConfigs:
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_fixes_gamma_for_labor_by_risk_and_on_draws(self, path):
-        """Test that gamma is fixed for labor by risk group, at 0 or 1 by layer, and for the fits on draws."""
+        """
+        Test that gamma is fixed for labor by risk group, at 0 or 1 by layer and with no standard error,
+        and for the fits on draws, with its standard error.
+        """
         config = load_config(path)
         sector = config.sector
         by_risk = sector.name == "labor" and sector.subsector.startswith(("high_risk", "low_risk"))
-        fixed = config.estimation.gamma.fixed
+        fixed, fixed_se = config.estimation.gamma.fixed, config.estimation.gamma.fixed_se
 
         if by_risk:
             assert fixed == (1.0 if sector.layer == "valued" else 0.0)
+            assert fixed_se is None
         else:
             assert (fixed is not None) == on_draws(config)
+            assert (fixed_se is not None and fixed_se > 0) == on_draws(config)
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_clusters_agriculture_valued(self, path):
@@ -177,9 +182,8 @@ class TestConfigs:
         assert draws.sector.model_dump(exclude={"subsector"}) == means.sector.model_dump(exclude={"subsector"})
         assert draws.estimation.constraints == means.estimation.constraints
         assert draws.estimation.regional == means.estimation.regional
-        assert draws.estimation.gamma.model_dump(exclude={"fixed"}) == means.estimation.gamma.model_dump(
-            exclude={"fixed"}
-        )
+        apart = {"fixed", "fixed_se"}
+        assert draws.estimation.gamma.model_dump(exclude=apart) == means.estimation.gamma.model_dump(exclude=apart)
 
     def test_region_datasets_on_draws_have_their_dataset_on_means(self):
         """Test that every dataset by impact region on every draw has its config on means."""
@@ -218,7 +222,7 @@ class TestConfigs:
         draws, means = load_config(draws_path), load_config(means_path)
         columns, mean_columns = draws.data.columns, means.data.columns
         gamma, mean_gamma = draws.estimation.gamma, means.estimation.gamma
-        apart = {"fixed", "backend"}
+        apart = {"fixed", "fixed_se", "backend"}
 
         assert draws.data.format == "draws" and draws.data.collapse_mc is False
         assert gamma.backend == "sums" and gamma.fixed is not None

@@ -46,6 +46,11 @@ estimation:
     method: fixed_effects
     dependent: log_abs
     backend: sums
+    # Fixed at 1 by construction. The value is the minutes lost times the wage,
+    # which grows one to one with income. Its standard error is 0, so no
+    # fixed_se is given. The same as in configs/labor/high_risk_valued.yaml, the
+    # dataset on means. In the workflow it is replaced by the gamma of that
+    # config fitted in the same run.
     fixed: 1.0
     temperature_bins: 0.5
     cluster_se: true

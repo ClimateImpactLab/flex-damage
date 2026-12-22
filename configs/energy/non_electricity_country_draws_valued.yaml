@@ -45,7 +45,13 @@ estimation:
     method: fixed_effects
     dependent: log_abs
     backend: pyfixest
+    # The gamma and its standard error of
+    # configs/energy/non_electricity_country_means_valued.yaml, the same dataset
+    # on means, in release 2.0.0 (doi:10.5281/zenodo.25438335, unconstrained
+    # run). In the workflow they are replaced by those of that config fitted in
+    # the same run.
     fixed: 0.47006307794038865
+    fixed_se: 0.039328185802503
     temperature_bins: 0.5
     cluster_se: true
     include_sign_in_fe: true

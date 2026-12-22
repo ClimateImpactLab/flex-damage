@@ -46,6 +46,11 @@ estimation:
     method: fixed_effects
     dependent: log_abs
     backend: sums
+    # Fixed at 0 by construction. The labor model does not interact the response
+    # with income, so the minutes lost per worker of a risk group do not change
+    # with income. Its standard error is 0, so no fixed_se is given. The same as
+    # in configs/labor/high_risk.yaml, the dataset on means. In the workflow it
+    # is replaced by the gamma of that config fitted in the same run.
     fixed: 0.0
     temperature_bins: 0.5
     cluster_se: true
