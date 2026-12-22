@@ -46,6 +46,10 @@ rules:
   # a draws folder: the leaves of a projection store are listed and checked.
   # With this request the folders of the release took 9 to 69 seconds
   build_draws: {cpus: 32, mem_gb: 32, hours: 1}
+  # a table by country on every draw, made from the leaves of the same store.
+  # With 16 CPUs the tables of energy, labor, mortality, two crops and
+  # agriculture valued took 19 seconds to 8 minutes and reached 6 to 11 GB
+  build_country_draws: {cpus: 16, mem_gb: 32, hours: 2}
   hash_input: {cpus: 2, mem_gb: 8, hours: 1}
   manifest: {cpus: 1, mem_gb: 4, hours: 0.5}
   finalize: {cpus: 2, mem_gb: 8, hours: 1}

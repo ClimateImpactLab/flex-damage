@@ -185,6 +185,20 @@ class TestConfigs:
         apart = {"fixed", "fixed_se"}
         assert draws.estimation.gamma.model_dump(exclude=apart) == means.estimation.gamma.model_dump(exclude=apart)
 
+    def test_country_draws_configs_name_the_table_the_workflow_builds(self):
+        """Test that a config by country on every draw names its table by its sector, or its crop."""
+        tables = {}
+        for path, _ in country_pairs():
+            sector = load_config(path).sector
+            crop = sector.subsector[: -len("_country_draws")]
+            name = crop if sector.name == "agriculture" else sector.name
+            source = f"{sector.name}/{sector.layer}/country_draws/{name}_country_draws.parquet"
+            assert load_config(path).data.source == source
+            tables.setdefault(source, []).append(path)
+
+        assert len(tables) == 15
+        assert sorted(len(paths) for paths in tables.values()) == [1] * 11 + [3] * 4
+
     def test_region_datasets_on_draws_have_their_dataset_on_means(self):
         """Test that every dataset by impact region on every draw has its config on means."""
         pairs = region_pairs()

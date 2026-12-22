@@ -51,7 +51,7 @@ VARIABLES = {"welfare_change": "wc_no_reallocation"}
 # The column of the outcome in the inputs, as a config names it in columns.y
 COLUMNS = {"valued": {"damages_per_person": "welfare_change"}}
 
-UNITS = {"valued": "dollars per person per year"}
+UNITS = {"valued": "2005 USD per person per year"}
 
 # Whether the outcome of the file is a total of the region, to be put per person
 PER_PERSON = {"valued": True}

@@ -10,6 +10,10 @@ from has a MANIFEST.json the sha256 must be the one written there.
 For a table fitted on every draw the entry also checks each dataset that
 reads it against the same dataset on means: the columns the config reads
 are there, and the scenarios with a value are those of the table on means.
+A table the workflow built has the record of its builder (--built): the
+entry takes from it what the table was built from, since the table is not
+kept, and the sector, the layer and the temperature file must be those of
+the release.
 
 A draws folder has one entry for its files: the sha256 of each, one sha256
 of the folder made of them, and what its draws.json says of the leaves, the
@@ -19,6 +23,7 @@ outcome, the temperature and the cluster its config names.
 
 Usage: hash_input.py --table FILE --path PATH --configs DIR --out FILE
                      [--means FILE ...] [--reference DIR] [--not-kept]
+                     [--built FILE] [--climate-sha256 SHA256]
        hash_input.py --folder DIR --path PATH --configs DIR --out FILE
 Exit: 0 written, 1 the sha256 differs or a check failed.
 """
@@ -107,6 +112,11 @@ def check_draws(table, columns, datasets, all_datasets, inputs):
 FROM_DRAWS = (
     "outcomes", "units", "years", "store", "leaves", "leaves_used", "leaves_not_used",
     "groups", "regions", "sources", "builder",
+)
+# What the entry of a table the workflow built takes from the record of its builder
+FROM_BUILDER = (
+    "target", "outcomes", "units", "years", "store", "leaves", "leaves_used", "leaves_not_used",
+    "leaves_without_countries", "scenarios", "regions", "sources", "builder",
 )
 # What a leaf says of itself: a fit can cluster by one of these, or by what
 # the folder says of a region (flexdamage.build.draws.LEAF_KEYS)
@@ -197,7 +207,10 @@ def main():
     parser.add_argument("--means", nargs="*", default=[], help="Tables on means it is checked against")
     parser.add_argument("--reference", help="Folder the table is linked from")
     parser.add_argument("--not-kept", action="store_true", help="The table is removed after the fits")
-    parser.add_argument("--climate-sha256", help="The sha256 of the temperature file a draws folder is built from")
+    parser.add_argument(
+        "--climate-sha256", help="The sha256 of the temperature file a draws folder or a table is built from"
+    )
+    parser.add_argument("--built", help="Record of the builder, for a table the workflow built")
     args = parser.parse_args()
 
     if args.folder:
@@ -258,6 +271,18 @@ def main():
             problems.append(f"sha256 {entry['sha256']} is not the {expected} of the reference")
         else:
             entry["reference_check"] = "the sha256 is the one of the folder it is linked from"
+    if args.built:
+        record = json.loads(Path(args.built).read_text())
+        entry["built"] = {key: record.get(key) for key in FROM_BUILDER}
+        of_datasets = sorted({(d["sector"], d["layer"]) for d in datasets})
+        if of_datasets != [(record.get("sector"), record.get("layer"))]:
+            problems.append(f"the table is of {record.get('sector')}, {record.get('layer')}")
+        built_from = ((record.get("sources") or {}).get("climate") or {}).get("sha256")
+        if args.climate_sha256 and built_from != args.climate_sha256:
+            problems.append(
+                f"the table was built from a temperature file with sha256 {built_from}, "
+                f"not the {args.climate_sha256} of the release"
+            )
     if args.means:
         on_draws = [d for d in datasets if d["sample"] == "draws"]
         problems += check_draws(table, entry["columns"], on_draws, all_datasets, inputs)

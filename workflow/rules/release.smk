@@ -185,11 +185,12 @@ rule jobs:
         runs=" ".join(RUNS),
         selection=" ".join(f"--{key} {' '.join(values)}" for key, values in SELECTION.items() if values),
         compare="--compare" if EARLIER else "",
+        made_up="--made-up" if MADE_UP else "",
         out=f"{WORK}/jobs.tsv",
     shell:
         f"{shlex.quote(PYTHON)} {shlex.quote(str(SCRIPTS / 'jobs.py'))} "
         "--configs {params.configs:q} --resources {params.resources:q} --work {params.work:q} "
-        "--runs {params.runs} {params.selection} {params.compare} --out {params.out:q}"
+        "--runs {params.runs} {params.selection} {params.compare} {params.made_up} --out {params.out:q}"
 
 
 localrules:

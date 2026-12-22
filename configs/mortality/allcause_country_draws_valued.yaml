@@ -19,7 +19,7 @@ sector:
   resolution: country
 
 data:
-  source: mortality/valued/country_draws/mortality_valued_country_draws_20261211-0406.parquet
+  source: mortality/valued/country_draws/mortality_country_draws.parquet
   format: parquet
   collapse_mc: false
   temperature_reference_period: [2001, 2010]

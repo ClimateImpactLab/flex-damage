@@ -103,9 +103,11 @@ they are the 19 quantiles of the dataset on means instead. Everything else in
 its config is that of the dataset on means. Agriculture valued keeps SSP2 and
 SSP3, as its dataset on means does.
 
-The tables per draw are large and are not kept. The configs name them under
-`inputs/<sector>/<layer>/country_draws/`, and `MANIFEST.json` says how each is
-built from the projection outputs.
+The tables per draw are large and are not kept. The configs name them
+`inputs/<sector>/<layer>/country_draws/<name>_country_draws.parquet`, where the
+name is the sector, or the crop. The workflow of a release builds each from
+the projection store with `flexdamage-build --target country-draws`, and
+`MANIFEST.json` says what it was built from.
 
 ## Impact region datasets on every draw
 

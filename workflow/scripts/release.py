@@ -42,6 +42,8 @@ BUILD_OPTIONS = ("prices", "years", "absent_as_zero")
 LAYERS = ("physical", "valued")
 # The ending of the name of a draws folder: the rest is {name} in a store
 FOLDER_ENDING = "_ir_draws"
+# The ending of the name of a table by country on every draw, likewise
+TABLE_ENDING = "_country_draws.parquet"
 
 
 def split_subsector(subsector, resolution=None):
@@ -173,11 +175,33 @@ def draws_folders(datasets, build, climate=None):
     Raise ValueError when the datasets of a folder are of two sectors or
     layers, or when the config lacks a path for the folder.
     """
+    sources = sorted({d["source"] for d in datasets if d.get("folder")})
+    return _to_build(datasets, sources, build, climate, FOLDER_ENDING)
+
+
+def draws_tables(datasets, build, climate=None):
+    """
+    Return the tables by country on every draw the datasets read, each with
+    what its builder is given, as draws_folders does for the draws folders:
+    a table is built from the same store, with the same paths and options.
+
+    Raise ValueError when a table is not named <name>_country_draws.parquet,
+    since its name gives {name} in a store, and as draws_folders does.
+    """
+    sources = sorted({d["source"] for d in datasets if d.get("sample") == "draws" and not d.get("folder")})
+    unnamed = [source for source in sources if not source.endswith(TABLE_ENDING)]
+    if unnamed:
+        raise ValueError(f"{unnamed[0]} is not named <name>{TABLE_ENDING}, so its store cannot be told")
+    return _to_build(datasets, sources, build, climate, TABLE_ENDING)
+
+
+def _to_build(datasets, sources, build, climate, ending):
+    """Return what the builder of each of these inputs is given, by input."""
     build = dict(build or {})
     if climate and not build.get("climate"):
         build["climate"] = climate
     folders = {}
-    for source in sorted({d["source"] for d in datasets if d.get("folder")}):
+    for source in sources:
         readers = [d for d in datasets if d["source"] == source]
         kinds = sorted({(d["sector"], d["layer"]) for d in readers})
         if len(kinds) != 1:
@@ -191,7 +215,7 @@ def draws_folders(datasets, build, climate=None):
                 f"the config gives no {', '.join(missing)} to build {source}: build.{sector}{how}"
             )
         name = Path(source).name
-        name = name[: -len(FOLDER_ENDING)] if name.endswith(FOLDER_ENDING) else name
+        name = name[: -len(ending)] if name.endswith(ending) else name
         given["store"] = str(given["store"]).replace("{name}", name)
         folders[source] = {"sector": sector, "layer": layer, **given}
     return folders
