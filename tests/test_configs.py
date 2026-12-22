@@ -8,6 +8,9 @@ import pytest
 import yaml
 
 from flexdamage import load_config
+from flexdamage.build.draws import build_ir_draws, draws_tasks
+
+from conftest import STORE_YEARS
 
 CONFIGS_DIR = Path(__file__).parent.parent / "configs"
 # The folders a release config names: the workflow sets them under the place of the release
@@ -26,8 +29,18 @@ def config_id(path):
 
 
 def on_draws(config):
-    """True for a dataset by country fitted on every draw."""
-    return config.sector.subsector.endswith("_country_draws")
+    """True for a dataset fitted on every draw, by country or by impact region."""
+    return config.sector.subsector.endswith("_draws")
+
+
+def input_folder(config):
+    """The folder of the input of a dataset, under its sector and its layer."""
+    subsector = config.sector.subsector
+    if subsector.endswith("_country_draws"):
+        return "country_draws"
+    if subsector.endswith("_draws"):
+        return "ir_draws"
+    return config.sector.resolution or "ir"
 
 
 def country_pairs():
@@ -36,6 +49,30 @@ def country_pairs():
     return [
         (path, by_name.get(name.replace("_country_draws", "_country_means")))
         for name, path in sorted(by_name.items()) if "_country_draws" in name
+    ]
+
+
+# The made-up store of the tests that the draws folder of a sector and a layer
+# is built from, and how many datasets of the release read such a folder
+STORES = {
+    ("labor", "physical"): ("projection_store", 3),
+    ("labor", "valued"): ("projection_store", 3),
+    ("mortality", "physical"): ("mortality_store", 1),
+    ("mortality", "valued"): ("mortality_valued_store", 1),
+    ("agriculture", "physical"): ("crop_store", 8),
+    ("agriculture_value", "valued"): ("valuation_store", 1),
+    ("energy", "physical"): ("energy_store", 3),
+    ("energy", "valued"): ("energy_store", 3),
+}
+
+
+def region_pairs():
+    """The configs by impact region fitted on every draw, each with the config of the same dataset on means."""
+    by_name = {load_config(path).output_filename_base: path for path in RELEASE_CONFIGS}
+    return [
+        (path, by_name.get(name.replace("_draws__", "__")))
+        for name, path in sorted(by_name.items())
+        if "_draws__" in name and "_country_draws" not in name
     ]
 
 
@@ -59,9 +96,8 @@ class TestConfigs:
         """Test that the config names its input under the inputs folder, by layer and resolution."""
         config = load_config(path)
         sector = config.sector
-        resolution = "country_draws" if on_draws(config) else sector.resolution or "ir"
 
-        folder = f"{sector.name}/{sector.layer}/{resolution}/"
+        folder = f"{sector.name}/{sector.layer}/{input_folder(config)}/"
         assert config.data.source.startswith(folder)
         assert {key: getattr(config.output, key) for key in OUTPUT_FOLDERS} == OUTPUT_FOLDERS
 
@@ -99,16 +135,21 @@ class TestConfigs:
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_fixes_gamma_for_labor_by_risk_and_on_draws(self, path):
-        """Test that gamma is fixed for labor by risk group, at 0 or 1 by layer, and for the fits on draws."""
+        """
+        Test that gamma is fixed for labor by risk group, at 0 or 1 by layer and with no standard error,
+        and for the fits on draws, with its standard error.
+        """
         config = load_config(path)
         sector = config.sector
         by_risk = sector.name == "labor" and sector.subsector.startswith(("high_risk", "low_risk"))
-        fixed = config.estimation.gamma.fixed
+        fixed, fixed_se = config.estimation.gamma.fixed, config.estimation.gamma.fixed_se
 
         if by_risk:
             assert fixed == (1.0 if sector.layer == "valued" else 0.0)
+            assert fixed_se is None
         else:
             assert (fixed is not None) == on_draws(config)
+            assert (fixed_se is not None and fixed_se > 0) == on_draws(config)
 
     @pytest.mark.parametrize("path", RELEASE_CONFIGS, ids=config_id)
     def test_release_config_clusters_agriculture_valued(self, path):
@@ -141,9 +182,89 @@ class TestConfigs:
         assert draws.sector.model_dump(exclude={"subsector"}) == means.sector.model_dump(exclude={"subsector"})
         assert draws.estimation.constraints == means.estimation.constraints
         assert draws.estimation.regional == means.estimation.regional
-        assert draws.estimation.gamma.model_dump(exclude={"fixed"}) == means.estimation.gamma.model_dump(
-            exclude={"fixed"}
+        apart = {"fixed", "fixed_se"}
+        assert draws.estimation.gamma.model_dump(exclude=apart) == means.estimation.gamma.model_dump(exclude=apart)
+
+    def test_region_datasets_on_draws_have_their_dataset_on_means(self):
+        """Test that every dataset by impact region on every draw has its config on means."""
+        pairs = region_pairs()
+
+        assert pairs and all(means is not None for _, means in pairs)
+
+    def test_every_region_dataset_on_means_has_its_dataset_on_draws(self):
+        """Test that the datasets by impact region on means are the 23 fitted on every draw."""
+        on_means = {
+            path for path in RELEASE_CONFIGS
+            if not load_config(path).sector.subsector.endswith(("_country_means", "_draws"))
+        }
+
+        assert len(on_means) == 23
+        assert {means for _, means in region_pairs()} == on_means
+
+    def test_draws_folder_is_read_by_the_datasets_of_one_layer(self):
+        """Test that a draws folder is one a sector and a layer, and one a crop for agriculture."""
+        readers = {}
+        for path, _ in region_pairs():
+            config = load_config(path)
+            sector = config.sector
+            crop = sector.subsector[: -len("_draws")] if sector.name == "agriculture" else sector.name
+            assert config.data.source == f"{sector.name}/{sector.layer}/ir_draws/{crop}_ir_draws"
+            readers.setdefault(config.data.source, []).append(path)
+
+        assert len(readers) == 15
+        assert sorted(len(paths) for paths in readers.values()) == [1] * 11 + [3] * 4
+
+    @pytest.mark.parametrize("draws_path, means_path", region_pairs(), ids=lambda p: config_id(p))
+    def test_region_draws_config_reads_the_leaves_with_the_settings_of_its_means_config(
+        self, draws_path, means_path
+    ):
+        """Test that a config by impact region on draws is its config on means, read from a draws folder."""
+        draws, means = load_config(draws_path), load_config(means_path)
+        columns, mean_columns = draws.data.columns, means.data.columns
+        gamma, mean_gamma = draws.estimation.gamma, means.estimation.gamma
+        apart = {"fixed", "fixed_se", "backend"}
+
+        assert draws.data.format == "draws" and draws.data.collapse_mc is False
+        assert gamma.backend == "sums" and gamma.fixed is not None
+        assert mean_gamma.fixed is None or gamma.fixed == mean_gamma.fixed
+        assert columns.y == mean_columns.y
+        assert columns.temperature == mean_columns.temperature
+        assert columns.scenario_columns == mean_columns.scenario_columns
+        assert columns.cluster == mean_columns.cluster
+        assert draws.sector.model_dump(exclude={"subsector"}) == means.sector.model_dump(exclude={"subsector"})
+        assert draws.estimation.constraints == means.estimation.constraints
+        assert draws.estimation.regional == means.estimation.regional
+        assert gamma.model_dump(exclude=apart) == mean_gamma.model_dump(exclude=apart)
+
+    @pytest.mark.parametrize("sector, layer", sorted(STORES))
+    def test_configs_on_draws_fit_the_folder_of_the_builder(self, request, temp_dir, sector, layer):
+        """Test that the configs by impact region on draws name columns the draws folder of their sector has."""
+        fixture, count = STORES[(sector, layer)]
+        store = request.getfixturevalue(fixture)
+        more = {"prices": store["prices"]} if (sector, layer) == ("energy", "valued") else {}
+        build_ir_draws(
+            sector, layer, store["store"], store["climate"], store["econ"], store["weights"],
+            temp_dir / "draws", years=STORE_YEARS, **more,
         )
+        found = [yaml.safe_load(path.read_text()) for path, _ in region_pairs()]
+        found = [raw for raw in found if raw["sector"]["name"] == sector and raw["sector"]["layer"] == layer]
+
+        assert len(found) == count
+        for raw in found:
+            raw["data"]["source"] = str(temp_dir / "draws")
+            path = temp_dir / "draws.yaml"
+            path.write_text(yaml.dump(raw))
+            tasks = draws_tasks(load_config(path))
+            assert tasks and {task.outcome for task in tasks} == {raw["data"]["columns"]["y"]}
+            assert {task.cluster for task in tasks} == {raw["data"]["columns"].get("cluster")}
+
+    def test_region_datasets_on_draws_are_of_every_sector(self):
+        """Test that the configs by impact region on draws are those of the five sectors with a builder."""
+        found = [load_config(path).sector for path, _ in region_pairs()]
+        counts = {key: sum((s.name, s.layer) == key for s in found) for key in STORES}
+
+        assert counts == {key: count for key, (_, count) in STORES.items()}
+        assert len(found) == 23
 
     def test_mortality_is_per_person(self):
         """Test that the physical mortality configs give their unit per person."""

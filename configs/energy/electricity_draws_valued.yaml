@@ -1,0 +1,83 @@
+# Energy, electricity, valued, by impact region on every draw. Release 2.1.0.
+# The input is a draws folder made from the projection files: the list of their
+# leaves, one per member of the median runs (climate model and scenario), with
+# the weight of each, the temperature of each climate model relative to 2001 to
+# 2010, income and population, and the price of each fuel by country and year.
+# The fit reads the outcome from the leaves in rounds, and no table per draw is
+# written. Gamma is fixed at the value of the same dataset fitted on means.
+
+run:
+  name: energy_electricity_draws_valued
+  description: "Energy, electricity, valued layer, impact region resolution, fitted on every draw"
+
+sector:
+  name: energy
+  subsector: electricity_draws
+  layer: valued
+  units: "dollars per person per year"
+  units_description: "Change in spending on energy per person (electricity) attributable to climate change, at prices that grow 1.4 percent a year. The currency year of the prices is not established."
+  methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
+  adaptation: fulladapt
+
+data:
+  source: energy/valued/ir_draws/energy_ir_draws
+  format: draws
+  collapse_mc: false
+  temperature_reference_period: [2001, 2010]
+
+  columns:
+    y: valued_electricity
+    temperature: temperature_anomaly_2001_2010
+    income: gdppc
+    weight: pop
+    region: region
+    year: year
+    sdev: null
+    scenario_columns:
+      - rcp
+      - ssp
+
+  income_is_log: false
+
+estimation:
+  formula: "alpha * T + beta * T**2"
+
+  gamma:
+    method: fixed_effects
+    dependent: log_abs
+    backend: sums
+    # The gamma and its standard error of
+    # configs/energy/electricity_valued.yaml, the same dataset on means, in
+    # release 2.0.0 (doi:10.5281/zenodo.25438335, unconstrained run). In the
+    # workflow they are replaced by those of that config fitted in the same run.
+    fixed: 0.5312075027220217
+    fixed_se: 0.009372373354388496
+    temperature_bins: 0.5
+    cluster_se: true
+    include_sign_in_fe: true
+    n_quantiles: 19
+    trim_percentile: 0.05
+    bounds:
+      class: monetary
+
+  regional:
+    min_observations: 10
+    ridge_lambda: 1.0e-8
+
+  # No constraint on the regional fit. The bound is the one of release 1.3.1
+  # for this sector. It is applied when the preset is bounds.
+  constraints:
+    preset: none
+    bounds:
+      - parameter: beta
+        type: min
+        value: 0
+
+output:
+  results_dir: results
+  parameters_dir: parameters
+  quantile_column: true
+
+execution:
+  workers: 0
+  memory_limit_gb: 200

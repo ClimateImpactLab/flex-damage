@@ -42,6 +42,8 @@ estimation:
     method: fixed_effects
     dependent: log_abs
     backend: pyfixest
+    # Fixed at 1 by construction. The value is the minutes lost times the wage,
+    # which grows one to one with income.
     fixed: 1.0
     temperature_bins: 0.5
     cluster_se: true
