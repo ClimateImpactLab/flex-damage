@@ -7,16 +7,20 @@ the other sectors have their batches, and under it a folder per scenario,
 climate model, growth model and socioeconomic scenario. A climate model has
 one member. A leaf is a member of the store: its folder in each of the two
 trees. Each folder holds the projection with climate change and the one with
-the historical climate, and the variable rebased is in kWh per person.
+the historical climate. The variable rebased is in GJ per person: the files
+label it kWh/pc, and its values are the GJ per person of the energy paper
+(Rode et al., 2021).
 
 physical. The outcome of a fuel is the first file less the second, per impact
-region and year, in float32, and the total is the sum of the two fuels.
+region and year, in GJ per person, in float32, and the total is the sum of the
+two fuels.
 
-valued. The outcome of a fuel is the physical one times the price of the fuel
-in the country of the region and the year, in 2005 USD per person, in float64,
-and the total is the sum of the two fuels, each at its own price. The prices
-are a source of the build, which keeps them in the draws folder. A region
-whose country has no price has no value.
+valued. The prices are per kWh, so the outcome of a fuel is the physical one
+in kWh (GJ_TO_KWH) times the price of the fuel in the country of the region
+and the year, in 2005 USD per person, in float64, and the total is the sum of
+the two fuels, each at its own price. The prices are a source of the build,
+which keeps them in the draws folder. A region whose country has no price has
+no value.
 
 A member is used when its four files are there and hold every year asked for.
 """
@@ -70,8 +74,8 @@ VARIABLES = {
     "energy_electricity": "rebased of electricity less the historical climate",
     "energy_non_electricity": "rebased of other energy less the historical climate",
     "energy_total": "energy_electricity + energy_non_electricity",
-    "valued_electricity": "energy_electricity times the price of electricity",
-    "valued_non_electricity": "energy_non_electricity times the price of other energy",
+    "valued_electricity": "energy_electricity in kWh times the price of electricity",
+    "valued_non_electricity": "energy_non_electricity in kWh times the price of other energy",
     "valued_total": "valued_electricity + valued_non_electricity",
 }
 
@@ -82,9 +86,12 @@ COLUMNS = {
 }
 
 UNITS = {
-    "physical": "kWh per person per year",
+    "physical": "GJ per person per year",
     "valued": "2005 USD per person per year",
 }
+
+# The kWh of a GJ: the physical outcome is in GJ and the prices are per kWh
+GJ_TO_KWH = 1000.0 / 3.6
 
 # The outcomes of the files are per person already
 PER_PERSON = {"physical": False, "valued": False}
@@ -336,7 +343,9 @@ def leaf_values(
         other = any(price[fuel].shape != physical[fuel].shape for fuel in fuels)
         if other or (labels and not np.array_equal(regions, _regions_of_store(leaf))):
             raise ValueError(f"{leaf} does not list the regions of the other members of its store")
-        values = {fuel: physical[fuel].astype("float64") * price[fuel] for fuel in fuels}
+        values = {
+            fuel: physical[fuel].astype("float64") * GJ_TO_KWH * price[fuel] for fuel in fuels
+        }
     else:
         values = physical
     if "total" in parts:
