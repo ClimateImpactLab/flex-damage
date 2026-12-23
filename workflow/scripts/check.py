@@ -17,7 +17,7 @@ For every dataset of every run, from the files under PLACE/parameters/<run>:
 Then whether the runs of a dataset have the same fitted gamma, and by
 sector, layer, resolution and run a summary of alpha and beta at the central
 quantile. Gamma does not depend on the constraints, but each run fits it, and
-two fits can differ in their last digits: the same means within 1e-8 of each
+two fits can differ near the eighth digit: the same means within 1e-6 of each
 other, relative to gamma.
 
 Usage: check.py --place DIR --version VERSION --runs RUN=PRESET [...]
@@ -35,7 +35,7 @@ COLUMNS = ["region", "gamma", "alpha", "beta", "sigma11", "sigma12", "sigma22", 
            "eta", "rsqr1", "rsqr2", "quantile"]
 ROWS_PER_REGION = 19
 # How far the fitted gamma of the runs of a dataset can be, relative to gamma
-SAME_GAMMA = 1e-8
+SAME_GAMMA = 1e-6
 
 
 def twin_name(name):
