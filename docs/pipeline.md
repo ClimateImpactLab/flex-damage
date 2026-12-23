@@ -34,6 +34,7 @@ step and keeps a record of each.
 | Rule | For each | What it does |
 |---|---|---|
 | `link_input` | input table on means | links the table of the earlier release into `inputs/` |
+| `build_means` | table on means that is not of the earlier release | builds the table from the leaves of the projection store of a sector, and keeps the record of the builder |
 | `build_country_draws` | table by country on every draw | builds the table from the leaves of the projection store of a sector, and keeps the record of the builder |
 | `build_draws` | draws folder | lists and checks the leaves of the projection store of a sector and writes the folder the fits on every draw by impact region read |
 | `hash_input` | input table or draws folder | computes its sha256 and stops if it is not the one of the `MANIFEST.json` of the earlier release |
@@ -60,7 +61,13 @@ a layer, and one a crop. The table is removed when the fits that read it have
 ended. The record of its builder is kept, and `MANIFEST.json` says from it what
 the table was built from: the store, the leaves used and left out, and the
 sources with their sha256. The tables on means are those of release 2.0.0,
-linked and checked against its `MANIFEST.json`.
+linked and checked against its `MANIFEST.json`, but for those of energy valued.
+A table on means named `<name>_ir_means.parquet` or
+`<name>_country_means.parquet` is built by `build_means` from the projection
+store, with `flexdamage-build --target means`, and kept, and `MANIFEST.json`
+says what it was built from as it does for a table on every draw. The tables
+of energy valued are built so because release 2.0.0 priced the outcome in GJ
+at prices per kWh: [Units](units.md) gives the conversion.
 
 By impact region, a fit on every draw reads a draws folder (`data.format:
 draws`), which `build_draws` writes under `inputs/` from the projection store
@@ -98,9 +105,9 @@ level can also be given on the command line, after `--config`.
 | `runs` | the two runs and the constraint preset of each |
 | `sectors`, `subsectors`, `samples`, `resolutions`, `formats` | the datasets to make; empty means all. `samples` is `means` or `draws`, `resolutions` is `ir` or `country`, `formats` is `table` or `folder` (a dataset by impact region on every draw reads a draws folder) |
 | `python` | Python of the release environment |
-| `inputs.reference` | inputs folder of the earlier release, which the tables are linked to |
+| `inputs.reference` | inputs folder of the earlier release, which the tables on means are linked to, but for those the workflow builds |
 | `climate`, `climate_sha256` | temperature file the draws folders are built from, and the sha256 it must have |
-| `build` | what else the draws folders are built from: `econ` and `weights`, shared by the sectors, and under `build.<sector>` the `store` of the sector. A value under a sector, or under `build.<sector>.<layer>`, replaces the shared one. `{name}` in a store is the name of the folder without `_ir_draws`, the crop for agriculture. `prices` is the price file of a layer valued at prices; `years` and `absent_as_zero` are passed to the builder when given |
+| `build` | what else the draws folders are built from: `econ` and `weights`, shared by the sectors, and under `build.<sector>` the `store` of the sector. A value under a sector, or under `build.<sector>.<layer>`, replaces the shared one. `{name}` in a store is the name of the folder without `_ir_draws`, the crop for agriculture. The tables the workflow builds take the values of their sector and layer. `prices` is the price file of a layer valued at prices; `years` and `absent_as_zero` are passed to the builder when given |
 | `keep_rounds` | `true` keeps the run folder of the fits that read a draws folder |
 | `compare` | parameters folder of the earlier release, the tolerances, and `strict` to fail when a dataset is outside them |
 | `commit` | commit of the library, for a copy of the repository without git |

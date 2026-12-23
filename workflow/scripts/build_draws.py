@@ -2,7 +2,7 @@
 """
 Build one input of a release from the projection store of its sector: a
 draws folder, the input of the datasets fitted by impact region on every
-draw, or the table by country on every draw.
+draw, the table by country on every draw, or a table on means.
 
 It calls the builder of the library of this checkout for a sector and a
 layer, which lists the leaves of the projection store and writes the folder:
@@ -17,6 +17,11 @@ It is built in a folder beside --out, then --out is the table and --record
 the entry the builder wrote for it, which says what it was built from: the
 table is removed after its fits, the record is kept.
 
+With --target means the builder writes the two tables on means, by impact
+region and by country, in a folder beside --out. --resolution says which of
+them --out is, with its entry at --record. Both are kept by the release: the
+job of each table builds the two and keeps its own.
+
 With --climate-sha256 the temperature file must have that sha256: nothing is
 built from another file.
 
@@ -25,6 +30,7 @@ Usage: build_draws.py --sector SECTOR --layer LAYER --store DIR --climate FILE
                       [--years FIRST LAST] [--absent-as-zero] [--prices FILE]
                       [--climate-sha256 SHA256]
        build_draws.py --target country-draws ... --out FILE --record FILE
+       build_draws.py --target means --resolution ir|country ... --out FILE --record FILE
 Exit: 0 written, 1 the temperature file is another, the builder failed or a
       file is missing.
 """
@@ -57,13 +63,17 @@ def main():
     parser.add_argument("--prices", help="Prices file, for a layer valued at prices")
     parser.add_argument("--climate-sha256", help="The sha256 the temperature file must have")
     parser.add_argument(
-        "--target", default="ir-draws", choices=["ir-draws", "country-draws"],
-        help="What is built: a draws folder, or the table by country on every draw",
+        "--target", default="ir-draws", choices=["ir-draws", "country-draws", "means"],
+        help="What is built: a draws folder, the table by country on every draw, or a table on means",
     )
-    parser.add_argument("--record", help="With country-draws: where the entry of the builder is kept")
+    parser.add_argument("--record", help="With a table: where the entry of the builder is kept")
+    parser.add_argument("--resolution", choices=["ir", "country"], help="With means: the table that is kept")
     args = parser.parse_args()
-    if (args.target == "country-draws") != bool(args.record):
-        parser.error("--record goes with --target country-draws, and only with it")
+    a_table = args.target in ("country-draws", "means")
+    if a_table != bool(args.record):
+        parser.error("--record goes with --target country-draws or means, and only with them")
+    if (args.target == "means") != bool(args.resolution):
+        parser.error("--resolution goes with --target means, and only with it")
 
     import flexdamage
     from flexdamage.build import draws
@@ -87,7 +97,7 @@ def main():
             return 1
     # A table is built in a folder of its own beside it, with the name the builder gives it
     out = Path(args.out)
-    built_in = Path(str(out) + ".build") if args.target == "country-draws" else out
+    built_in = Path(str(out) + ".build") if a_table else out
     if built_in != out and built_in.exists():
         shutil.rmtree(built_in)
     command = [
@@ -108,11 +118,12 @@ def main():
     if code:
         return 1
 
-    if args.target == "country-draws":
+    if a_table:
         from flexdamage.build import tables
 
-        table = built_in / tables.COUNTRY_DRAWS_FILE
-        record = built_in / (tables.COUNTRY_DRAWS_FILE + tables.ENTRY_SUFFIX)
+        name = tables.MEANS_FILES[args.resolution] if args.target == "means" else tables.COUNTRY_DRAWS_FILE
+        table = built_in / name
+        record = built_in / (name + tables.ENTRY_SUFFIX)
         missing = [path.name for path in (table, record) if not path.is_file()]
         if missing:
             print(f"FAILED: not written in {built_in}: {', '.join(missing)}", file=sys.stderr)
@@ -125,7 +136,7 @@ def main():
         shutil.rmtree(built_in)
         print(
             f"DONE {out}: {entry['rows']:,} rows, {entry['leaves_used']:,} of {entry['leaves']:,} leaves, "
-            f"{entry['regions']:,} countries. Its record: {kept}"
+            f"{entry['regions']:,} {'regions' if args.resolution == 'ir' else 'countries'}. Its record: {kept}"
         )
         return 0
 

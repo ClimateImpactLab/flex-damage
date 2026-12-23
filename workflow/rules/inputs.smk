@@ -6,6 +6,10 @@
 # of its sector, as the draws folders are: the earlier release did not keep its own. The record of
 # its builder is kept beside its entry, and the entry says from it what the table was built from.
 #
+# A table on means named <name>_ir_means.parquet or <name>_country_means.parquet is not linked:
+# it is built from the projection store of its sector as well, and kept, with the record of its
+# builder beside its entry.
+#
 # A draws folder, the input of the fits by impact region on every draw, is built from the
 # projection store of its sector. It is kept: it lists the leaves and does not hold their rows.
 # A layer valued at prices also writes its prices there, which the entry of the folder lists.
@@ -23,6 +27,10 @@ MADE_UP = release.as_flag(config.get("inputs", {}).get("made_up"))
 if not MADE_UP and not REFERENCE:
     raise ValueError("the config gives no inputs: inputs.reference, or inputs.made_up for the tests")
 TABLES = {} if MADE_UP else release.draws_tables(DATASETS, config.get("build"), config.get("climate"))
+# The tables on means that are built and not linked, and every table the workflow builds
+MEANS = {} if MADE_UP else release.means_tables(DATASETS, config.get("build"), config.get("climate"))
+SOURCES_LINKED = [source for source in SOURCES_KEPT if source not in MEANS]
+BUILT_TABLES = {**TABLES, **MEANS}
 
 MANIFEST = f"{INPUTS}/MANIFEST.json"
 TABLE = f"{INPUTS}/{{path}}"
@@ -117,7 +125,7 @@ else:
         output:
             TABLE,
         wildcard_constraints:
-            path=among(SOURCES_KEPT),
+            path=among(SOURCES_LINKED),
         log:
             f"{LOGS}/link_input/{{path}}.log",
         benchmark:
@@ -159,6 +167,40 @@ else:
             + "--target country-draws --sector {params.sector} --layer {params.layer} --store {params.store:q} "
             "--climate {params.climate:q} --econ {params.econ:q} --weights {params.weights:q} "
             "--out {output.table:q} --record {output.record:q} --cpus {threads} {params.options} {params.sha256}"
+
+    rule build_means:
+        output:
+            table=TABLE,
+            record=BUILT,
+        wildcard_constraints:
+            path=among(MEANS),
+        log:
+            f"{LOGS}/build_means/{{path}}.log",
+        benchmark:
+            f"{BENCHMARKS}/build_means/{{path}}.tsv"
+        threads: cpus("build_means")
+        resources:
+            mem_mb=ask("build_means", "mem_mb"),
+            runtime=ask("build_means", "runtime"),
+            slurm_partition=ask("build_means", "partition"),
+            qos=ask("build_means", "partition"),
+            tries=lambda wildcards, attempt: attempt,
+        params:
+            sector=lambda wildcards: MEANS[wildcards.path]["sector"],
+            layer=lambda wildcards: MEANS[wildcards.path]["layer"],
+            resolution=lambda wildcards: MEANS[wildcards.path]["resolution"],
+            store=lambda wildcards: MEANS[wildcards.path]["store"],
+            climate=lambda wildcards: MEANS[wildcards.path]["climate"],
+            econ=lambda wildcards: MEANS[wildcards.path]["econ"],
+            weights=lambda wildcards: MEANS[wildcards.path]["weights"],
+            options=lambda wildcards: build_options(MEANS[wildcards.path]),
+            sha256=CLIMATE_SHA256,
+        shell:
+            script("build_draws.py")
+            + "--target means --resolution {params.resolution} --sector {params.sector} --layer {params.layer} "
+            "--store {params.store:q} --climate {params.climate:q} --econ {params.econ:q} "
+            "--weights {params.weights:q} --out {output.table:q} --record {output.record:q} --cpus {threads} "
+            "{params.options} {params.sha256}"
 
     localrules:
         link_input,
@@ -241,7 +283,7 @@ rule hash_input:
     input:
         table=TABLE,
         means=means_of,
-        built=lambda wildcards: BUILT.format(path=wildcards.path) if wildcards.path in TABLES else [],
+        built=lambda wildcards: BUILT.format(path=wildcards.path) if wildcards.path in BUILT_TABLES else [],
     output:
         ENTRY,
     wildcard_constraints:
@@ -262,12 +304,12 @@ rule hash_input:
         means=lambda wildcards, input: ("--means " + " ".join(shlex.quote(m) for m in input.means)) if input.means else "",
         reference=lambda wildcards: (
             f"--reference {shlex.quote(str(Path(REFERENCE).absolute()))}"
-            if REFERENCE and not MADE_UP and wildcards.path in SOURCES_KEPT
+            if REFERENCE and not MADE_UP and wildcards.path in SOURCES_LINKED
             else ""
         ),
         kept=lambda wildcards: "" if wildcards.path in SOURCES_KEPT else "--not-kept",
         built=lambda wildcards, input: (
-            f"--built {shlex.quote(str(input.built))} {CLIMATE_SHA256}" if wildcards.path in TABLES else ""
+            f"--built {shlex.quote(str(input.built))} {CLIMATE_SHA256}" if wildcards.path in BUILT_TABLES else ""
         ),
     shell:
         script("hash_input.py")

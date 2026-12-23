@@ -44,6 +44,9 @@ LAYERS = ("physical", "valued")
 FOLDER_ENDING = "_ir_draws"
 # The ending of the name of a table by country on every draw, likewise
 TABLE_ENDING = "_country_draws.parquet"
+# The ending of the name of a table on means the workflow builds, by resolution,
+# likewise. A table on means with another name is linked from an earlier release
+MEANS_ENDINGS = {"ir": "_ir_means.parquet", "country": "_country_means.parquet"}
 
 
 def split_subsector(subsector, resolution=None):
@@ -193,6 +196,38 @@ def draws_tables(datasets, build, climate=None):
     if unnamed:
         raise ValueError(f"{unnamed[0]} is not named <name>{TABLE_ENDING}, so its store cannot be told")
     return _to_build(datasets, sources, build, climate, TABLE_ENDING)
+
+
+def means_sources(datasets):
+    """Return the tables on means the datasets read that the workflow builds, by their name."""
+    endings = tuple(MEANS_ENDINGS.values())
+    return sorted({
+        d["source"] for d in datasets if d.get("sample") == "means" and d["source"].endswith(endings)
+    })
+
+
+def means_tables(datasets, build, climate=None):
+    """
+    Return the tables on means the workflow builds, each with what its builder
+    is given, as draws_tables does, and its resolution: the one by impact
+    region is named <name>_ir_means.parquet and the one by country
+    <name>_country_means.parquet. A table on means with another name is not
+    built: it is linked from the earlier release.
+
+    Raise ValueError when the datasets of a table are not of the resolution
+    its name says, and as draws_folders does.
+    """
+    found = {}
+    for resolution, ending in MEANS_ENDINGS.items():
+        sources = [source for source in means_sources(datasets) if source.endswith(ending)]
+        for source in sources:
+            if any(d["resolution"] != resolution for d in datasets if d["source"] == source):
+                raise ValueError(
+                    f"{source} is named <name>{ending} and a dataset that reads it is not by {resolution}"
+                )
+        for source, given in _to_build(datasets, sources, build, climate, ending).items():
+            found[source] = {**given, "resolution": resolution}
+    return found
 
 
 def _to_build(datasets, sources, build, climate, ending):

@@ -1,6 +1,7 @@
 # Energy, other fuels, valued, by impact region. Release 2.0.0.
 # The input holds scenario means weighted by climate model, with temperature
-# relative to 2001 to 2010. It is listed in MANIFEST.json of the inputs folder.
+# relative to 2001 to 2010. The workflow builds it from the projection store:
+# MANIFEST.json of the inputs folder says how.
 
 run:
   name: energy_non_electricity_valued
@@ -16,7 +17,7 @@ sector:
   adaptation: fulladapt
 
 data:
-  source: energy/valued/ir/energy_valued_ir_weighted_20261216-0240.parquet
+  source: energy/valued/ir/energy_ir_means.parquet
   format: parquet
   collapse_mc: true
   temperature_reference_period: [2001, 2010]

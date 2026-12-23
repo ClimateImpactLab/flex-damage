@@ -66,6 +66,12 @@ sums for the others. Energy valued by country differs by the rounding of 32
 bits, because the library values each region before it takes a mean. The rows
 of 2.0.0 without a value are not in them.
 
+The tables on means of energy valued are not those of release 2.0.0, which
+priced the outcome in GJ at prices per kWh. The workflow of a release builds
+them with `--target means`, as `inputs/energy/valued/ir/energy_ir_means.parquet`
+and `inputs/energy/valued/country/energy_country_means.parquet`: their numbers
+are those of 2.0.0 times 277.78, the kWh of a GJ, to the rounding of the sums.
+
 ## Rows and columns of a table
 
 Each table has one row per scenario (RCP, SSP and economic model), year and

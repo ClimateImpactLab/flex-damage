@@ -521,6 +521,95 @@ class TestDrawsFolder:
         assert [row["rule"] for row in made_up if row["dataset"] == source] == ["hash_input"]
         assert release.request(resources, "build_country_draws")["partition"] == "caslake"
 
+    def test_tables_on_means_of_energy_valued_are_built(self, datasets):
+        """Test that release.yaml builds the two tables on means of energy valued, as it builds its draws folder."""
+        config = yaml.safe_load((ROOT / "workflow" / "config" / "release.yaml").read_text())
+        tables = release.means_tables(datasets, config["build"], config["climate"])
+        folder = release.draws_folders(datasets, config["build"], config["climate"])[
+            "energy/valued/ir_draws/energy_ir_draws"
+        ]
+        by_ir = "energy/valued/ir/energy_ir_means.parquet"
+        by_country = "energy/valued/country/energy_country_means.parquet"
+
+        assert sorted(tables) == sorted([by_ir, by_country]) == release.means_sources(datasets)
+        assert tables[by_ir] == {**folder, "resolution": "ir"}
+        assert tables[by_country] == {**folder, "resolution": "country"}
+        assert tables[by_ir]["prices"].endswith(".dta")
+        for source in tables:
+            readers = [d["name"] for d in datasets if d["source"] == source]
+            assert len(readers) == 3 and all(name.endswith("__valued") for name in readers)
+
+    def test_table_on_means_named_for_another_resolution_raises(self, tmp_path):
+        """Test that a table on means whose name says another resolution than its datasets stops the release."""
+        release_config(tmp_path, "combined", source="labor/physical/ir/labor_country_means.parquet")
+
+        with pytest.raises(ValueError, match="labor_country_means.parquet is named .* not by country"):
+            release.means_tables(release.read_datasets(tmp_path), self.BUILD)
+
+    def test_table_on_means_with_another_name_is_not_built(self, tmp_path):
+        """Test that a table on means of the earlier release is linked, and asks the config for no path."""
+        release_config(tmp_path, "combined", source="labor/physical/ir/labor_ir_weighted.parquet")
+        found = release.read_datasets(tmp_path)
+
+        assert release.means_sources(found) == [] and release.means_tables(found, None) == {}
+
+    @pytest.mark.parametrize("resolution, regions", [("ir", "regions"), ("country", "countries")])
+    def test_table_on_means_is_built_with_its_record(self, energy_store, tmp_path, resolution, regions):
+        """Test that a table on means is written where the config names it, with its record, and is kept."""
+        source = f"energy/valued/{resolution}/energy_{resolution}_means.parquet"
+        table, record = tmp_path / "inputs" / source, tmp_path / "inputs" / ".entries" / (source + ".built.json")
+        name = "total" if resolution == "ir" else "total_country_means"
+        release_config(tmp_path / "configs", name, "energy", "valued", {"y": "valued_total"}, source=source)
+        right = hash_input.sha256(energy_store["climate"])
+        code, text = self.build(
+            energy_store, table, "energy", "valued", "--target", "means", "--resolution", resolution,
+            "--record", record, "--prices", energy_store["prices"], "--climate-sha256", right,
+        )
+        assert code == 0, text
+        entry = ["hash_input.py", "--table", table, "--path", source, "--configs", tmp_path / "configs",
+                 "--built", record]
+        taken, said = script(*entry, "--out", tmp_path / "entry.json", "--climate-sha256", right)
+        refused, why = script(*entry, "--out", tmp_path / "again.json", "--climate-sha256", "0" * 64)
+        assert taken == 0, said
+        found = json.loads((tmp_path / "entry.json").read_text())
+
+        assert f"{regions}. Its record:" in text
+        assert sorted(p.name for p in table.parent.iterdir()) == [table.name]
+        assert found["rows"] > 0 and found["kept"] is True and "reference_sha256" not in found
+        assert {"valued_total", "temperature_anomaly_2001_2010", "gdppc", "pop", "model"} <= set(found["columns"])
+        assert not {"batch", "gcm"} & set(found["columns"])
+        assert found["built"]["target"] == "means" and found["built"]["leaves_used"] > 0
+        assert found["built"]["units"] == "2005 USD per person per year"
+        assert set(found["built"]["sources"]) == {"climate", "econ", "weights", "prices"}
+        assert refused == 1 and "the table was built from a temperature file" in why
+
+    def test_resolution_goes_with_the_tables_on_means_alone(self, energy_store, tmp_path):
+        """Test that the build of a table on means asks which table is kept, and no other build takes it."""
+        table = tmp_path / "table.parquet"
+        without = self.build(energy_store, table, "energy", "valued", "--target", "means", "--record", "r.json")
+        other = self.build(
+            energy_store, table, "energy", "valued", "--target", "country-draws", "--record", "r.json",
+            "--resolution", "country",
+        )
+
+        assert without[0] == 2 and other[0] == 2
+        assert not table.exists() and not Path(str(table) + ".build").exists()
+
+    def test_table_of_the_jobs_has_the_build_of_the_tables_on_means(self, tmp_path):
+        """Test that the table of the jobs has one build per table on means that is built, unless they are made up."""
+        source, linked = "energy/valued/ir/energy_ir_means.parquet", "energy/physical/ir/energy.parquet"
+        release_config(tmp_path, "total", "energy", "valued", source=source)
+        release_config(tmp_path, "total", "energy", "physical", source=linked)
+        resources = yaml.safe_load((ROOT / "workflow" / "config" / "resources.yaml").read_text())
+        found = release.read_datasets(tmp_path)
+        rows = jobs.rows_of(found, resources, ["unconstrained"], tmp_path, False)
+        made_up = jobs.rows_of(found, resources, ["unconstrained"], tmp_path, False, made_up=True)
+
+        assert [row["rule"] for row in rows if row["dataset"] == source] == ["build_means", "hash_input"]
+        assert [row["rule"] for row in rows if row["dataset"] == linked] == ["hash_input"]
+        assert [row["rule"] for row in made_up if row["dataset"] == source] == ["hash_input"]
+        assert release.request(resources, "build_means")["partition"] == "caslake"
+
     def test_table_of_the_jobs_has_the_build(self, configs, tmp_path):
         """Test that the table of the jobs has one build per draws folder, before its entry."""
         resources = yaml.safe_load((ROOT / "workflow" / "config" / "resources.yaml").read_text())
