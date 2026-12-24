@@ -26,3 +26,9 @@
   font-size: 0.68rem;
   margin-bottom: 0.3em;
 }
+
+/* Dataset names in the tables of the diagnostics stay on one line */
+.md-typeset table td a,
+.md-typeset table td .fd-name {
+  white-space: nowrap;
+}
