@@ -38,6 +38,8 @@ def rows_of(datasets, resources, runs, work, compare, made_up=False):
     tables = {d["source"] for d in datasets if d["sample"] == "draws" and not d["folder"]}
     for source in sorted(tables if not made_up else ()):
         rows.append({**release.job_row(resources, "build_country_draws"), "dataset": source})
+    for source in release.means_sources(datasets) if not made_up else ():
+        rows.append({**release.job_row(resources, "build_means"), "dataset": source})
     for source in sorted({d["source"] for d in datasets}):
         rows.append({**release.job_row(resources, "hash_input"), "dataset": source})
     rows.append(release.job_row(resources, "manifest"))

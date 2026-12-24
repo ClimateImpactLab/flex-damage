@@ -111,7 +111,7 @@ class TestEnergyMembers:
             energy.leaf_values(leaf, "physical", YEARS, ["valued_total"])
 
     def test_leaf_values_at_prices(self, energy_store, temp_dir):
-        """Test that the valued outcome is the physical one times the price of its fuel."""
+        """Test that the valued outcome is the physical one, from GJ to kWh, times the price of its fuel."""
         store = energy_store["store"]
         leaf = energy.member_address(store, *MEMBER)
         build(energy_store, temp_dir / "draws", layer="valued")
@@ -120,12 +120,11 @@ class TestEnergyMembers:
         regions, values = energy.leaf_values(leaf, "valued", YEARS, prices=prices)
         _, one = energy.leaf_values(leaf, "valued", YEARS, ["valued_total"], labels=False, prices=prices)
 
-        electricity = expected_physical(store, MEMBER, "electricity").astype(float) * expected_price(
-            energy_store["prices"], "electricity"
-        )
-        other = expected_physical(store, MEMBER, "non_electricity").astype(float) * expected_price(
-            energy_store["prices"], "non_electricity"
-        )
+        physical = {fuel: expected_physical(store, MEMBER, fuel).astype(float) for fuel in energy.FUELS}
+        price = {fuel: expected_price(energy_store["prices"], fuel) for fuel in energy.FUELS}
+        electricity = physical["electricity"] * (1000 / 3.6) * price["electricity"]
+        other = physical["non_electricity"] * (1000 / 3.6) * price["non_electricity"]
+        priced = np.isfinite(electricity) & (physical["electricity"] != 0)
         assert regions.tolist() == STORE_REGIONS
         assert list(values) == ["valued_electricity", "valued_non_electricity", "valued_total"]
         assert all(array.dtype == np.float64 for array in values.values())
@@ -133,6 +132,11 @@ class TestEnergyMembers:
         assert np.array_equal(values["valued_non_electricity"], other, equal_nan=True)
         assert np.array_equal(values["valued_total"], electricity + other, equal_nan=True)
         assert np.array_equal(one["valued_total"], values["valued_total"], equal_nan=True)
+        # 1 GJ is 277.78 kWh, and the prices are per kWh
+        assert energy.GJ_TO_KWH == pytest.approx(277.7778, rel=1e-6) and priced.any()
+        assert values["valued_electricity"][priced] / (physical["electricity"] * price["electricity"])[
+            priced
+        ] == pytest.approx(277.7778, rel=1e-6)
         # AAA has a price, BBB and CCC have none
         assert np.isfinite(values["valued_total"][:, :3]).all()
         assert np.isnan(values["valued_total"][:, 3:]).all()
@@ -188,7 +192,7 @@ class TestEnergyDraws:
         leaves = pd.read_parquet(temp_dir / "draws" / "leaves.parquet")
 
         assert (entry["sector"], entry["layer"]) == ("energy", "physical")
-        assert entry["units"] == "kWh per person per year" and entry["per_person"] is False
+        assert entry["units"] == "GJ per person per year" and entry["per_person"] is False
         assert list(entry["outcomes"]) == list(energy.COLUMNS["physical"])
         assert (entry["leaves"], entry["leaves_used"], entry["groups"], entry["regions"]) == (28, 24, 6, 6)
         assert entry["leaves_not_used"] == {

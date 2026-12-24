@@ -27,13 +27,18 @@ where:
 | labor | combined | `mins/worker/day` | Change in productive minutes per worker per day for all workers. Negative values indicate productivity loss; positive values indicate gain. |
 | labor | high_risk | `mins/worker/day` | Same as combined, for the high-heat-exposure worker subpopulation. |
 | labor | low_risk | `mins/worker/day` | Same as combined, for the low-heat-exposure worker subpopulation. |
-| energy | total | `kWh_per_capita` | Climate-attributable change in total electricity + non-electricity energy consumption per capita, rebased to 2005 baseline. |
-| energy | electricity | `kWh_per_capita` | As above, electricity only. |
-| energy | non_electricity | `kWh_per_capita` | As above, non-electricity (e.g., natural gas, oil) only. |
+| energy | total | GJ per person per year | Climate-attributable change in total electricity + non-electricity energy consumption per capita, rebased to 2005 baseline. |
+| energy | electricity | GJ per person per year | As above, electricity only. |
+| energy | non_electricity | GJ per person per year | As above, non-electricity (e.g., natural gas, oil) only. |
 | agriculture | corn / rice / soy / sorghum / cassava / wheat_combined / wheat_spring / wheat_winter | `log_yield_change` | Log change in crop yield (kg/Ha, log scale): $\log(\text{yield}_{\text{climate}}) - \log(\text{yield}_{\text{histclim}})$. |
 
 The table gives the physical layer. The valued layer of each sector, in dollars per
 person, is described with the inputs of the release in [Inputs](inputs.md).
+
+Energy is in GJ per person per year, the unit of the energy paper (Rode et al.,
+2021). The files of the energy projection label their variable `kWh/pc`; its
+values are GJ per person. The fuel prices are per kWh, so the valued layer
+puts the outcome in kWh, 1000/3.6 = 277.78 kWh a GJ, before it is priced.
 
 Sign conventions:
 

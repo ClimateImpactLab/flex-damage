@@ -10,10 +10,10 @@ from has a MANIFEST.json the sha256 must be the one written there.
 For a table fitted on every draw the entry also checks each dataset that
 reads it against the same dataset on means: the columns the config reads
 are there, and the scenarios with a value are those of the table on means.
-A table the workflow built has the record of its builder (--built): the
-entry takes from it what the table was built from, since the table is not
-kept, and the sector, the layer and the temperature file must be those of
-the release.
+A table the workflow built, on every draw or on means, has the record of its
+builder (--built): the entry takes from it what the table was built from, and
+the sector, the layer and the temperature file must be those of the release.
+A table on every draw is not kept, so its entry is what is left of it.
 
 A draws folder has one entry for its files: the sha256 of each, one sha256
 of the folder made of them, and what its draws.json says of the leaves, the

@@ -66,6 +66,12 @@ sums for the others. Energy valued by country differs by the rounding of 32
 bits, because the library values each region before it takes a mean. The rows
 of 2.0.0 without a value are not in them.
 
+The tables on means of energy valued are not those of release 2.0.0, which
+priced the outcome in GJ at prices per kWh. The workflow of a release builds
+them with `--target means`, as `inputs/energy/valued/ir/energy_ir_means.parquet`
+and `inputs/energy/valued/country/energy_country_means.parquet`: their numbers
+are those of 2.0.0 times 277.78, the kWh of a GJ, to the rounding of the sums.
+
 ## Rows and columns of a table
 
 Each table has one row per scenario (RCP, SSP and economic model), year and
@@ -128,7 +134,7 @@ A leaf is one draw of the projection: a batch of the Monte Carlo, a scenario
 | mortality | valued | A member of the store of a batch: an RCP, a climate model, an SSP and a growth model. | Monetized deaths less those of the historical climate, plus the monetized costs, over the population. |
 | agriculture | physical | A folder of the tree of a crop, with two files named after the crop. | The log change in yield, less the historical climate. |
 | agriculture_value | valued | A folder of the valuation tree, with one file. | The change in welfare of the region, over its population. The trading group of each region is kept, to cluster by. |
-| energy | physical, valued | A member of the median runs, in the tree of each fuel. Energy has no batches. | Each fuel less its historical climate, and their sum. The valued layer is each fuel times its price by country and year. |
+| energy | physical, valued | A member of the median runs, in the tree of each fuel. Energy has no batches. | Each fuel less its historical climate, and their sum, in GJ per person. The valued layer is each fuel in kWh (277.78 kWh a GJ) times its price by country and year, which is per kWh. |
 
 `flexdamage-build` writes the folder from the projection store of the sector,
 the temperature file, the income store and the folder of the weights tables of
@@ -206,8 +212,8 @@ estimation:
 | mortality | valued | 2019 USD per person per year | |
 | labor | physical | minutes per worker per day | All workers, high-risk workers and low-risk workers. Gamma is fixed at 0 for the two risk groups. |
 | labor | valued | 2005 PPP USD per person per year | Gamma is fixed at 1 for the two risk groups. |
-| energy | physical | kWh per person per year | Total, electricity and other fuels. |
-| energy | valued | dollars per person per year | Prices that grow 1.4 percent a year. The currency year of the prices is not established. |
+| energy | physical | GJ per person per year | Total, electricity and other fuels. The files of the projection label it `kWh/pc`; the values are GJ. |
+| energy | valued | dollars per person per year | Prices per kWh that grow 1.4 percent a year, on the outcome put from GJ to kWh. The currency year of the prices is not established. |
 | agriculture | physical | log change in yield | Eight crops. |
 | agriculture_value | valued | dollars per person per year | Fitted on SSP2 and SSP3. SSP4 is left out because its valuation in the source data is not usable. |
 

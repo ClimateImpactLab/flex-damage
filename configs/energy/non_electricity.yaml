@@ -10,7 +10,7 @@ sector:
   name: energy
   subsector: non_electricity
   layer: physical
-  units: "kWh per person per year"
+  units: "GJ per person per year"
   units_description: "Change in energy consumption per person (other fuels) attributable to climate change. Positive is more energy consumed."
   methodology_ref: "The art of rebasing and histclim (CIL, 2020) Section 2.3.1"
   adaptation: fulladapt

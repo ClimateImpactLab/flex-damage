@@ -704,7 +704,7 @@ def generate_sector_readme(sector: str, datasets: List[dict]) -> str:
             ],
         },
         "energy": {
-            "units": "kWh per capita (rebased to 2005)",
+            "units": "GJ per capita (rebased to 2005)",
             "outcome": "Change in energy consumption per capita driven by temperature anomaly",
             "constraint": "beta >= 0 (convexity)",
             "notes": [
