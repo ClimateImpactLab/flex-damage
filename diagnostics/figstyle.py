@@ -150,3 +150,36 @@ def one_font(svg):
     was made (Liberation Sans on Midway, STIXGeneral for a symbol it lacks), and a browser without that font falls
     back to a serif one."""
     return FONT.sub("font-family: " + SANS, svg)
+
+
+def whole_markers(fig):
+    """Markers at 0 or at an axis limit drawn whole. The markers of a line or a scatter whose points all lie within
+    the limits of its axes, edges included, are not clipped by the axes; one with a point outside stays clipped, so
+    nothing is drawn beyond the axes. Maps are left as they are."""
+    from matplotlib.collections import PathCollection
+
+    def within(ax, x, y):
+        x, y = np.asarray(x, dtype=float).ravel(), np.asarray(y, dtype=float).ravel()
+        ok = np.isfinite(x) & np.isfinite(y)
+        if not ok.any():
+            return False
+        (x0, x1), (y0, y1) = sorted(ax.get_xlim()), sorted(ax.get_ylim())
+        tx, ty = 1e-9 * (x1 - x0), 1e-9 * (y1 - y0)
+        x, y = x[ok], y[ok]
+        return bool(((x >= x0 - tx) & (x <= x1 + tx) & (y >= y0 - ty) & (y <= y1 + ty)).all())
+
+    for ax in fig.axes:
+        if ax.name != "rectilinear":
+            continue
+        for line in ax.get_lines():
+            if line.get_marker() in (None, "", " ", "None", "none") or line.get_transform() != ax.transData:
+                continue
+            if len(line.get_xdata()) and within(ax, line.get_xdata(orig=False), line.get_ydata(orig=False)):
+                line.set_clip_on(False)
+        for coll in ax.collections:
+            if not isinstance(coll, PathCollection) or coll.get_offset_transform() != ax.transData:
+                continue
+            xy = np.asarray(coll.get_offsets(), dtype=float).reshape(-1, 2)
+            if len(xy) and within(ax, xy[:, 0], xy[:, 1]):
+                coll.set_clip_on(False)
+    return fig

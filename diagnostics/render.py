@@ -34,10 +34,13 @@ def _setup(data, out):
 
 
 def save_svg(fig, path):
-    """SVG with no date or tool in it, ASCII only, one font. The maps are rasters inside it, at 150 dpi."""
+    """SVG with no date or tool in it, ASCII only, one font, markers at an axis limit whole. The maps are rasters
+    inside it, at 150 dpi."""
+    import figstyle as fs
+
+    fs.whole_markers(fig)
     fig.savefig(path, format="svg", dpi=150, bbox_inches="tight", pad_inches=0.03,
                 metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
-    import figstyle as fs
 
     text = fs.one_font(path.read_text(encoding="utf-8"))
     path.write_bytes(text.encode("ascii", "xmlcharrefreplace"))

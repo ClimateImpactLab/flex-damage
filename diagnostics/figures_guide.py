@@ -215,7 +215,7 @@ def main():
                      ("pipeline", pipeline)):
         fig = fn()
         path = OUT / f"{name}.svg"
-        fig.savefig(path, metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
+        fs.whole_markers(fig).savefig(path, metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
         # ASCII only: Greek letters and the minus sign as XML character references
         path.write_bytes(fs.one_font(path.read_text(encoding="utf-8")).encode("ascii", "xmlcharrefreplace"))
         plt.close(fig)
