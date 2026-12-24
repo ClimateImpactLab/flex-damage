@@ -2,18 +2,18 @@
 
 ## Running
 
-One config:
+To fit one config, give it to the run script:
 
 ```bash
 python scripts/run.py configs/agriculture/corn.yaml
 ```
 
-The configs of a release, those that set `sector.layer`, hold no fixed path.
-`data.source` is the path of the table under the inputs folder
-(`agriculture/physical/ir/corn_ir_weighted.parquet`), and the output folders
-are `results` and `parameters`. All three are read from the folder the command
-is given from, so one of these configs is run by hand from a folder that links
-the inputs:
+Release configs are those that set `sector.layer`. They hold no fixed path.
+Their `data.source` is the path of a table inside the inputs folder, such as
+`agriculture/physical/ir/corn_ir_weighted.parquet`, and their output folders
+are `results` and `parameters`. All three paths are relative to the folder
+where the command runs. To run one of these configs by hand, run it from a
+folder that links the inputs:
 
 ```bash
 mkdir run && cd run
@@ -23,98 +23,104 @@ python ../scripts/run.py ../configs/agriculture/corn.yaml
 
 ## Running a release
 
-A release is every dataset of `configs/` fitted in two runs, `unconstrained`
-and `constrained`, then checked, set beside the earlier release and packed.
-The folder `workflow/` does it with one command of
-[Snakemake](https://snakemake.readthedocs.io), which submits one Slurm job per
-step and keeps a record of each.
+A release fits every dataset in `configs/` twice, once in run
+`unconstrained` and once in run `constrained`. Results are then checked,
+compared with the earlier release and packed into archives. The `workflow/`
+folder does all of this with one
+[Snakemake](https://snakemake.readthedocs.io) command. Snakemake submits one
+Slurm job per step and keeps a record of every job.
 
-### The steps
+### Steps
 
-| Rule | For each | What it does |
+| Rule | Runs once for each | Action |
 |---|---|---|
-| `link_input` | input table on means | links the table of the earlier release into `inputs/` |
-| `build_means` | table on means that is not of the earlier release | builds the table from the leaves of the projection store of a sector, and keeps the record of the builder |
-| `build_country_draws` | table by country on every draw | builds the table from the leaves of the projection store of a sector, and keeps the record of the builder |
-| `build_draws` | draws folder | lists and checks the leaves of the projection store of a sector and writes the folder the fits on every draw by impact region read |
-| `hash_input` | input table or draws folder | computes its sha256 and stops if it is not the one of the `MANIFEST.json` of the earlier release |
-| `manifest` | release | writes `inputs/MANIFEST.json` |
-| `variant` | dataset and run | writes the config of the fit: the config of the repository with the inputs folder, the folder of the fit and the constraints of the run |
-| `fit` | dataset and run | runs the pipeline and writes `fit.json`, the record of the fit |
-| `finalize` | release | places the files of every fit in `parameters/<run>/` |
-| `check` | release | checks the files, their names, the version and the gamma of each dataset in both runs. A dataset on draws must have the gamma, the standard error and the quantiles of its dataset on means |
-| `compare` | release | writes the largest difference of every quantity from the earlier release |
-| `archive` | release | builds the two archives, their readme and their manifest |
-| `record` | release | gathers the time and memory of every job, the versions and the table of the datasets |
+| `link_input` | input table on means | Links the earlier release's table into `inputs/`. |
+| `build_means` | table on means not taken from the earlier release | Builds the table from the leaves of a sector's projection store. It keeps the builder's record. |
+| `build_country_draws` | table by country on every draw | Builds the table from the leaves of a sector's projection store. It keeps the builder's record. |
+| `build_draws` | draws folder | Lists and checks the leaves of a sector's projection store. It then writes the folder that fits by impact region on every draw read. |
+| `hash_input` | input table or draws folder | Computes the input's sha256. It stops if the value differs from the one in the earlier release's `MANIFEST.json`. |
+| `manifest` | release | Writes `inputs/MANIFEST.json`. |
+| `variant` | dataset and run | Writes the fit config: the repository config with the inputs folder, fit folder and run constraints filled in. |
+| `fit` | dataset and run | Runs the pipeline and writes `fit.json`, the fit record. |
+| `finalize` | release | Places the files of every fit in `parameters/<run>/`. |
+| `check` | release | Checks files, their names, the version and the gamma of each dataset in both runs. A dataset on draws must have the gamma, standard error and quantiles of the same dataset fitted on means. |
+| `compare` | release | Writes, for every quantity, its largest difference from the earlier release. |
+| `archive` | release | Builds both archives, with their readme and manifest. |
+| `record` | release | Gathers time and memory of every job, package versions and the table of datasets. |
 
-A dataset fitted on every draw takes its gamma and its standard error from the
-same dataset fitted on means in the same run, so that fit comes first. The
-workflow writes them over `estimation.gamma.fixed` and `fixed_se` of its
-config, so its 19 quantiles of gamma are those of the dataset on means. The
-values in a config of the repository are read only by a fit run outside the
-workflow.
+A dataset fitted on every draw takes its gamma and gamma standard error from
+the same dataset fitted on means in the same run, so the fit on means runs
+first. The workflow writes both values into `estimation.gamma.fixed` and
+`fixed_se` of the config of the fit on every draw. Its 19 gamma quantiles are
+then the same as those of the fit on means. Values written in a repository
+config matter only when a fit runs outside the workflow.
 
-By country, a fit on every draw reads a table per draw, which
-`build_country_draws` writes under `inputs/` from the projection store of the
-sector, with `flexdamage-build --target country-draws`: one table a sector and
-a layer, and one a crop. The table is removed when the fits that read it have
-ended. The record of its builder is kept, and `MANIFEST.json` says from it what
-the table was built from: the store, the leaves used and left out, and the
-sources with their sha256. The tables on means are those of release 2.0.0,
-linked and checked against its `MANIFEST.json`, but for those of energy valued.
-A table on means named `<name>_ir_means.parquet` or
+By country, a fit on every draw reads a table with one row per draw. Rule
+`build_country_draws` writes this table under `inputs/` from the sector's
+projection store, with `flexdamage-build --target country-draws`. There is one
+table per sector and layer, and for agriculture one per crop. Each table is
+removed once the fits that read it have ended, because it is large and can be
+built again. Its builder record is kept. From that record, `MANIFEST.json`
+says what the table was built from: the store, which leaves were used and
+which were left out, and the sources with their sha256. Tables on means are
+those of release 2.0.0, linked into the release and checked against its
+`MANIFEST.json`, except those of energy valued. Release 2.0.0 priced that
+outcome in GJ at prices per kWh, so the workflow builds those tables again. A
+table on means named `<name>_ir_means.parquet` or
 `<name>_country_means.parquet` is built by `build_means` from the projection
-store, with `flexdamage-build --target means`, and kept, and `MANIFEST.json`
-says what it was built from as it does for a table on every draw. The tables
-of energy valued are built so because release 2.0.0 priced the outcome in GJ
-at prices per kWh: [Units](units.md) gives the conversion.
+store, with `flexdamage-build --target means`, and kept. `MANIFEST.json` says
+what it was built from, as for a table on every draw. [Units](units.md) gives
+the conversion.
 
 By impact region, a fit on every draw reads a draws folder (`data.format:
-draws`), which `build_draws` writes under `inputs/` from the projection store
-of the sector. The folder lists the leaves of the store with their temperature,
-income and population. It does not hold their rows: the fit reads them from the
-store, with a pool of workers on one node, in rounds it keeps in a run folder
-until it has ended, so that a job submitted again goes on from its last round.
+draws`). Rule `build_draws` writes it under `inputs/` from the sector's
+projection store. The folder lists the store's leaves with their temperature,
+income and population, but does not hold their rows. The fit reads rows from
+the store itself, with a pool of workers on one node. It works in rounds and
+keeps each finished round in a run folder until the fit ends. A job submitted
+again therefore goes on from its last round instead of starting over.
 
-A sector has one folder a layer, which its datasets share, and agriculture one
-a crop. The folder of energy valued also holds the fuel prices it is valued at,
-and the one of agriculture valued the trading group of each region, which its
-fit clusters by. `MANIFEST.json` lists the files of each folder, its sources
-with their sha256, and the weights a sector lays over the tables of the climate
-models.
+Each sector has one draws folder per layer, shared by its datasets.
+Agriculture has one per crop. The energy valued folder also holds the fuel
+prices used to value it. The agriculture valued folder holds each region's
+trading group, because its fit clusters standard errors by trading group.
+`MANIFEST.json` lists each folder's files and sources with their sha256. It
+also lists the weights a sector puts on each climate model's table.
 
-### The two environments
+### Two environments
 
 Snakemake and its Slurm plugin run in one Python environment
-(`snakemake==9.27.2`, `snakemake-executor-plugin-slurm==2.8.0`). The fits run
-in the environment of the release, with the dependencies of the package at the
-versions the parameters are fitted with. The key `python` names the Python of
-that environment, and every command of a rule runs with it. They are apart
-because the plugin asks for a newer numpy than the one of the release.
+(`snakemake==9.27.2`, `snakemake-executor-plugin-slurm==2.8.0`). Fits run in a
+second one, the release environment. It holds package dependencies at the
+versions the parameters were fitted with. Key `python` names that
+environment's Python, and every rule command runs with it. The two are kept
+apart because the plugin needs a newer numpy than the release uses.
 
-### The config
+### Config
 
-`workflow/config/release.yaml` says what is made and where. A key of its first
-level can also be given on the command line, after `--config`.
+`workflow/config/release.yaml` says what the workflow makes and where it puts
+it. Any first-level key can also be given on the command line, after
+`--config`.
 
 | Key | Meaning |
 |---|---|
-| `version` | version of the release; `check` asks that the files were written by it |
-| `place` | folder of the release |
-| `work` | folder of what is not published: the config and the folder of each fit |
-| `runs` | the two runs and the constraint preset of each |
-| `sectors`, `subsectors`, `samples`, `resolutions`, `formats` | the datasets to make; empty means all. `samples` is `means` or `draws`, `resolutions` is `ir` or `country`, `formats` is `table` or `folder` (a dataset by impact region on every draw reads a draws folder) |
-| `python` | Python of the release environment |
-| `inputs.reference` | inputs folder of the earlier release, which the tables on means are linked to, but for those the workflow builds |
-| `climate`, `climate_sha256` | temperature file the draws folders are built from, and the sha256 it must have |
-| `build` | what else the draws folders are built from: `econ` and `weights`, shared by the sectors, and under `build.<sector>` the `store` of the sector. A value under a sector, or under `build.<sector>.<layer>`, replaces the shared one. `{name}` in a store is the name of the folder without `_ir_draws`, the crop for agriculture. The tables the workflow builds take the values of their sector and layer. `prices` is the price file of a layer valued at prices; `years` and `absent_as_zero` are passed to the builder when given |
-| `keep_rounds` | `true` keeps the run folder of the fits that read a draws folder |
-| `compare` | parameters folder of the earlier release, the tolerances, and `strict` to fail when a dataset is outside them |
-| `commit` | commit of the library, for a copy of the repository without git |
+| `version` | Release version. `check` makes sure files were written by this version. |
+| `place` | Release folder. |
+| `work` | Folder for what stays out of the archives: each fit's config and folder. |
+| `runs` | Both runs, each with its constraint preset. |
+| `sectors`, `subsectors`, `samples`, `resolutions`, `formats` | Datasets to make. An empty value means all of them. `samples` is `means` or `draws`, `resolutions` is `ir` or `country`, and `formats` is `table` or `folder`. A dataset by impact region on every draw reads a draws folder. |
+| `python` | Python of the release environment. |
+| `inputs.reference` | Inputs folder of the earlier release. Tables on means are linked to it, except those the workflow builds. |
+| `climate`, `climate_sha256` | Temperature file the draws folders are built from, and the sha256 it must have. |
+| `build` | Other files the draws folders are built from. `econ` and `weights` are shared by all sectors, and `build.<sector>` gives each sector's `store`. A value under a sector, or under `build.<sector>.<layer>`, replaces the shared one. In a store, `{name}` stands for the folder name without `_ir_draws`, which is the crop for agriculture. `prices` is the price file of a layer valued at prices. Tables the workflow builds take the values of their sector and layer. `years` and `absent_as_zero` are passed to the builder when given. |
+| `keep_rounds` | With `true`, a draws fit keeps its run folder after it ends. |
+| `compare` | Parameters folder of the earlier release, and tolerances. With `strict`, the release fails when a dataset is outside them. |
+| `commit` | Library commit, for a copy of the repository with no git history. |
 
-### The commands
+### Commands
 
-On Midway, from the root of the repository, inside `tmux`:
+On Midway, run these from the repository root, inside `tmux` so the launch
+survives a lost connection:
 
 ```bash
 P="--workflow-profile workflow/profiles/midway"
@@ -130,73 +136,74 @@ snakemake -n $P --config $C
 snakemake $P --config $C
 ```
 
-One sector or one dataset, into a folder of its own:
+To make one sector or one dataset in a folder of its own:
 
 ```bash
 snakemake $P --config $C sectors=energy subsectors=total place=/path/to/test/place work=/path/to/test/work
 ```
 
-`--config` takes every word that follows it, so a target such as `jobs` goes
-before it.
+`--config` takes every word that follows it, so a target such as `jobs` must
+come before it.
 
-The draws folders of a release with datasets by impact region on every draw
-are built from the temperature file `climate` names, which must have the
-sha256 of `climate_sha256`. A folder is not built from a file with another
-sha256, and a folder that was built from one stops the release at its entry,
-before the fits that read it. Where the file is elsewhere, its copy is given
-as `climate=/path/to/temperature.csv`. `MANIFEST.json` has the path and the
+Draws folders are built from the temperature file that `climate` names. That
+file must have the sha256 given in `climate_sha256`. The workflow will not
+build a folder from a file with another sha256. If a folder was already built
+from such a file, the release stops when it reaches that folder, before any
+fit reads it. When the file is somewhere else, give its copy as
+`climate=/path/to/temperature.csv`. `MANIFEST.json` records the path and
 sha256 of the file each folder was built from.
 
-The same command again runs only what is missing: after a failure, or after a
-stop, the fits that ended are kept. A table or a config that changed runs its
-fits again, and what follows them. A change of the code does not: remove the
-`fit.json` of a fit to have it run again.
+Running the same command again runs only what is missing. After a failure or
+a stop, finished fits are kept. When a table or config changes, its fits run
+again, and so does every step after them. A code change does not trigger
+this. To run a fit again after a code change, remove its `fit.json`.
 
-The small release of the tests runs on a laptop in a few minutes, on made-up
-tables, into `test-release/`. It leaves out the datasets that read a draws
-folder, which is built from a projection store:
+Tests have a small release that runs on a laptop in a few minutes. It uses
+made-up tables and writes into `test-release/`. It leaves out datasets that
+read a draws folder, because a draws folder is built from a projection store:
 
 ```bash
 snakemake --cores 4 --configfile workflow/config/test.yaml
 ```
 
-### What a job asks
+### Resources of a job
 
 `workflow/config/resources.yaml` holds the CPUs, memory and time limit of every
-rule, with entries for the datasets that need more, and the workers of the
-fits that read a draws folder. A job goes to the first of
-the partitions `caslake`, `cil` and `amd` that holds its CPUs and its memory,
-with the account `cil` and a QOS equal to the partition.
+rule. It has extra entries for datasets that need more, and it sets the number
+of workers for fits that read a draws folder. Each job goes to the first of
+partitions `caslake`, `cil` and `amd` with room for its CPUs and memory. It
+runs under account `cil`, with a QOS equal to the partition.
 
-A job killed for its memory is submitted again with 1.5 times the memory, up to
-the largest node, three attempts in all. A job that fails for another reason is
-not run again: its log says why.
+A job killed for running out of memory is submitted again with 1.5 times its
+memory, up to the largest node. It gets three attempts in all. A job that
+fails for any other reason is not run again, and its log says why.
 
-### Where things are
+### Folders of a release
 
-Under `place`:
+Folder `place` holds what the release keeps:
 
-| Path | What |
+| Path | Contents |
 |---|---|
-| `inputs/` | the tables and the draws folders, and `MANIFEST.json` with the sha256 of each |
-| `parameters/<run>/` | the four files of every dataset |
-| `release/` | the two archives, `README.md` and `manifest.json` |
-| `logs/<rule>/` | one log per job. Each attempt starts with its node, Slurm job, partition, CPUs and memory, and ends with the exit code, the seconds and the peak memory |
-| `benchmarks/<rule>/` | the time and memory of each job, as Snakemake measures them |
-| `record/check.txt` | what the check found |
-| `record/compare_largest.tsv` | one line per quantity: its largest difference from the earlier release, the dataset that has it, and its tolerance |
-| `record/compare.tsv` | the same by dataset and run |
-| `record/provenance/<run>/<dataset>.json` | the record of each fit: the sha256 of its input, config and files, the commit, the versions of the packages, the Slurm job, the gamma, the regions, the time and the memory |
-| `record/benchmarks.tsv`, `versions.json`, `datasets.tsv` | every job in one table, the versions of the run, and the datasets |
+| `inputs/` | Tables and draws folders, and `MANIFEST.json` with the sha256 of each. |
+| `parameters/<run>/` | Four files for every dataset. |
+| `release/` | Both archives, `README.md` and `manifest.json`. |
+| `logs/<rule>/` | One log for each job. Each attempt starts with its node, Slurm job, partition, CPUs and memory. It ends with the exit code, the seconds it took and its peak memory. |
+| `benchmarks/<rule>/` | Time and memory of each job, as Snakemake measures them. |
+| `record/check.txt` | Findings of the check. |
+| `record/compare_largest.tsv` | One line per quantity: its largest difference from the earlier release, the dataset where it occurs, and the tolerance. |
+| `record/compare.tsv` | Same comparison, by dataset and run. |
+| `record/provenance/<run>/<dataset>.json` | Record of each fit. It holds the sha256 of its input, config and files, the commit, package versions, Slurm job, gamma, regions, time and memory. |
+| `record/benchmarks.tsv`, `versions.json`, `datasets.tsv` | Every job in one table, versions used in the run, and the table of datasets. |
 
-Under `work`: `variants/` (the config of each fit), `fits/` (the folder of
-each fit, with its `fit.json` and, while it runs, the run folder `rounds/` of
-a fit that reads a draws folder), `jobs.tsv` and `.snakemake/`, where Snakemake
-keeps its own files and the output of the Slurm jobs. The log of each launch
-is in `.snakemake/log/` of the folder the command is given from.
+Folder `work` holds what stays out of the archives. `variants/` has each fit's
+config. `fits/` has a folder per fit with its `fit.json`. While a fit that
+reads a draws folder runs, its folder also holds run folder `rounds/`.
+`jobs.tsv` is the table of jobs. In `.snakemake/`, Snakemake keeps its own
+files and the output of Slurm jobs. Each launch's log is in `.snakemake/log/`
+of the folder where the command ran.
 
-The report of a run, one HTML file with the jobs, their times and the tables of
-the checks. A path that is not absolute is taken under `work`:
+Snakemake can also write a run report: one HTML file with the jobs, their
+times and the check tables. A relative path is taken inside `work`:
 
 ```bash
 snakemake --report report.html $P --config $C
@@ -206,8 +213,10 @@ snakemake --report report.html $P --config $C
 
 ### 1. Standardize
 
-Reads the source data (zarr, parquet, CSV) and produces an 11-column
-parquet with fixed schema. Column mappings are defined in the YAML:
+This step reads source data, which can be zarr, parquet or CSV. It writes a
+parquet file with 11 columns and a fixed schema, so every later step reads the
+same layout whatever the source. The YAML config maps source columns to the
+standard ones:
 
 ```yaml
 data:
@@ -224,27 +233,30 @@ data:
 
 ### 2. Gamma estimation
 
-Fixed-effects regression using pyfixest:
+Gamma comes from a fixed-effects regression, run with pyfixest:
 
 $$\log N_{it} = \sum_k \theta_{i,k}(T_t) + \gamma \log Y_{it} + \delta_t$$
 
-FE groups: sign(y) $\times$ region $\times$ floor(T / 0.5).
-Clustered SE: two-way by group and year.
-Output: 19 quantiles from $N(\hat{\gamma}, SE)$.
+Fixed-effect groups combine the sign of y, the region and the temperature
+bin, floor(T / 0.5), as in sign(y) $\times$ region $\times$ floor(T / 0.5).
+Standard errors are clustered two ways, by group and by year. The step returns
+19 gamma quantiles, drawn from $N(\hat{\gamma}, SE)$.
 
-With `estimation.gamma.backend: sums` the same regression is solved from sums.
-Both fixed effects are constant inside a cell, a group in a year, so the fit
-needs seven sums per cell and not the rows. Gamma and its standard errors are
-those of pyfixest up to the tolerance of its demeaning.
+With `estimation.gamma.backend: sums`, the same regression is solved from
+sums. A cell is one group in one year, and both fixed effects are constant
+inside it. The fit therefore needs only seven sums per cell, not the rows
+themselves. Gamma and its standard errors match pyfixest up to its demeaning
+tolerance.
 
 ### 3. Regional polynomials (x19 parallel)
 
-For each gamma quantile, DuckDB computes sufficient statistics via
-GROUP BY, numpy solves the 2x2 system per region.
+For each gamma quantile, DuckDB computes every region's sufficient statistics
+with one GROUP BY. Numpy then solves a 3x3 system per region, which gives its
+intercept, alpha and beta.
 
 $$N_{it} / Y_{it}^{\gamma} = \delta_i + \alpha_i T_t + \beta_i T_t^2$$
 
-Constraints:
+Constraints on the coefficients are set in the config:
 
 ```yaml
 estimation:
@@ -254,17 +266,17 @@ estimation:
       value: 0        # beta <= 0 for agriculture
 ```
 
-The constraints can also be a mapping with a preset:
+Constraints can also be written as a mapping with a preset:
 
 - `none` fits each region by least squares.
-- `bounds` applies the bounds listed in the config (the sector's bound of
+- `bounds` applies bounds listed in the config (the sector's bound of
   release 1.3.1).
 - `rules` applies shape rules written in the config.
 
-The list above is the same as `bounds` with that list. A config with `none`
-can keep its `bounds`: they are not applied, and changing the preset to
-`bounds` fits the same config with them. Rules can apply to all regions or to
-groups of them:
+The list above is the same as preset `bounds` with that list. A config with
+`none` can keep its `bounds`. They are not applied, but changing the preset to
+`bounds` fits the same config with them. Rules can apply to all regions or
+only to groups of them:
 
 ```yaml
 estimation:
@@ -287,51 +299,54 @@ estimation:
         groups: [hot]
 ```
 
-A region where a rule binds has no variance along that rule, as with a bound.
-The metadata counts the rows and the regions that sit on a constraint
-(`n_constrained_rows`, `n_constrained_regions`).
+Where a rule binds, the region has no variance along that rule, just as with
+a bound. Metadata counts rows and regions that sit on a constraint, in
+`n_constrained_rows` and `n_constrained_regions`.
 
 ### 4. Error terms
 
-$\rho$, $\zeta$, $\eta$ computed in a single SQL pass. A region whose outcome
-has no variation, such as a crop that is not grown there, has residuals with
-no correlation to the global ones. Its $\rho$ is 0, and the metadata counts
-such regions (`n_no_variation_regions`).
+$\rho$, $\zeta$ and $\eta$ are computed in a single SQL pass. Some regions
+have an outcome with no variation, such as a crop not grown there. Their
+residuals have no correlation with global ones, so their $\rho$ is 0.
+Metadata counts these regions in `n_no_variation_regions`.
 
 ### 5. Export
 
-12-column CSV + metadata JSON. The rows are sorted by region and, inside a
-region, by gamma quantile. With `output.quantile_column: true` a 13th column,
-`quantile`, holds the probability of the gamma quantile of each row. With
-`sector.layer` set to `physical` or `valued`, the layer follows the subsector
-in the file names, as in `mortality__allcause__valued__regional_parameters.csv`.
+The result is a CSV with 13 columns and a metadata JSON. Rows are sorted by
+region and, inside a region, by gamma quantile. The 13th column, `quantile`,
+holds the probability of each row's gamma quantile. It is written when
+`output.quantile_column: true`, which every release config sets. Without it,
+the file has the other 12 columns. When `sector.layer` is `physical` or
+`valued`, the layer follows the subsector in file names, as in
+`mortality__allcause__valued__regional_parameters.csv`.
 
 ## Fits on every draw
 
-A dataset by impact region on every draw has 12 to 17 billion rows. Every step
-of the estimation depends on the rows only through sums, so with the sums
-backend the rows are read in tasks that never hold them: a task turns its rows
-into a small table of partial sums with one query, and a reduce adds the
-partials of all the tasks and solves. The estimation is four such rounds, each
-needing the result of the one before:
+A dataset by impact region on every draw has 8 to 16 billion rows. Energy has
+half a billion, because it has no batches. Every estimation step depends on
+the rows only through sums. With the sums backend, rows are therefore read in
+tasks that never hold them all in memory. Each task turns its rows into a
+small table of partial sums with one query. A reduce then adds up the partial
+sums of all tasks and solves. Estimation takes four such rounds, and each
+round needs the result of the one before:
 
-| Round | What its map sums | What its reduce gives |
+| Round | Sums of its map | Result of its reduce |
 |---|---|---|
-| a | the count of the rows by the size of the outcome, the weighted means by year and scenario, the sums of the temperature by region | the rows of the trim, the global means |
-| b | the sums of the gamma regression by cell | the trim threshold, gamma and its standard errors |
-| c | the sums of the regional fit by region and gamma quantile | the regional curves, the HC1 standard error of gamma |
-| d | the sums of the residuals by region and gamma quantile | the error terms |
+| a | Row counts by outcome size, weighted means by year and scenario, and temperature sums by region. | Rows for the trim, and global means. |
+| b | Sums of the gamma regression in each cell. | Trim threshold, gamma and its standard errors. |
+| c | Sums of the regional fit for each region and gamma quantile. | Regional curves and the HC1 standard error of gamma. |
+| d | Residual sums for each region and gamma quantile. | Error terms. |
 
-The numbers are those of the steps above: the rounds change how the rows are
-read, not what is fitted.
+Numbers are the same as in the steps above. Rounds change how rows are read,
+not what is fitted.
 
 A config with `data.format: draws` reads a draws folder
-([Inputs](inputs.md#impact-region-datasets-on-every-draw)). Its tasks are the
-climate models of each scenario: a task reads the leaves of its climate model
-one after the other from the projection files and hands them to DuckDB with
-their temperature, income and population. No table of rows is written. A
-config that reads a table can take the sums backend too: its table is one
-task.
+([Inputs](inputs.md#impact-region-datasets-on-every-draw)). Each of its tasks
+is one climate model in one scenario. A task reads its climate model's leaves
+one after another from the projection files. It hands them to DuckDB together
+with their temperature, income and population. No table of rows is ever
+written. A config that reads a table can use the sums backend too, and then
+its whole table is one task.
 
 ```bash
 # The whole fit, with 32 processes that map tasks at the same time
@@ -346,24 +361,28 @@ flexdamage-rounds map config.yaml --run-dir /path/to/run --round a --task rcp45_
 flexdamage-rounds reduce config.yaml --run-dir /path/to/run --round a
 ```
 
-`scripts/run.py` runs such a config as any other, with one worker and in a
+`scripts/run.py` runs such a config like any other, with one worker and a
 temporary run folder.
 
-The run folder holds, for each round, the partial of every task with its
-record, the reduced tables and `result.json`. A round whose result is there
-with the same settings is not run again, nor is the map of a task whose
-partial is there and whose files did not change, so a run that stopped goes on
-from where it was. The reduce stops when a partial is missing, when the files
-of a task changed between two rounds, or when the rounds do not count the same
-rows. Rounds a and b and the map of round c do not depend on the constraints,
-so fits that differ only in their constraints can share them in one run
-folder, each with its own folder for the reduce of round c and for round d.
+For each round, the run folder holds every task's partial sums with their
+record, the reduced tables and `result.json`. A round is not run again when
+its result is already there with the same settings. A task's map is not run
+again when its partial sums are there and its files did not change. A run
+that stopped therefore goes on from where it was. The reduce stops in three
+cases: when a task's partial sums are missing, when a task's files changed
+between two rounds, or when rounds do not count the same rows. Rounds a and b
+and the map of round c do not depend on constraints. Fits that differ only in
+their constraints can therefore share them in one run folder. Each fit then
+has its own folder for the reduce of round c and for round d.
 
-One node holds a dataset. Each worker has its threads and its share of the
-memory, and fewer workers run when the memory cannot give each 4 GB. With 33
-workers on 64 CPUs a dataset of 12 to 17 billion rows takes 11 to 19 minutes
-and 115 to 160 GB at its peak, and a dataset of energy, which has no batches,
-less than 2 minutes.
+Each dataset runs on one node. Each worker has its own threads and its share
+of memory. When memory cannot give every worker 4 GB, fewer workers run. The
+reduce of round c and round d run once for each of the 19 gamma quantiles. In
+release 2.1.0, each fit had 33 workers on 64 CPUs. A dataset of 8 to 16
+billion rows took 14 to 70 minutes and 113 to 161 GB at its peak. An energy
+dataset took 4 to 33 minutes and up to 77 GB. Each release's
+[Computing resources](diagnostics/v2.1.0/resources.md) page gives time, core
+hours and memory of each of its fits.
 
 ## Configuration
 

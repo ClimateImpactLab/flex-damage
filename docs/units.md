@@ -1,20 +1,20 @@
 # Units & Methodology
 
-This page documents the units of every variable in the FlexDamage parameter
-bundles and the upstream sources they come from.
+This page gives the unit of every variable in the parameter files, and
+where each one comes from.
 
 ## Damage function
 
-The flexible damage function is
+Damage function:
 
 $$D(T, Y) = (\alpha\,T + \beta\,T^2) \cdot Y^{\gamma}$$
 
-where:
+Symbols and their units:
 
 | Symbol | Meaning | Units |
 |--------|---------|-------|
 | $D$ | Outcome (damage). Sector-specific (see below) | sector-specific |
-| $T$ | Global mean temperature anomaly (identical across regions) | degrees Celsius above the climatology of the reference period, 2001 to 2010 in release 2.0.0 |
+| $T$ | Global mean temperature anomaly (identical across regions) | degrees Celsius above reference-period climatology, 2001 to 2010 since release 2.0.0 |
 | $Y$ | GDP per capita | 2019 USD PPP per person (`gdppc` of the CIL store `integration-econ-bc39.zarr`) |
 | $\alpha$, $\beta$ | Region-specific linear and quadratic coefficients | $D$-units / °C and $D$-units / °C² |
 | $\gamma$ | Globally-fitted income elasticity | dimensionless |
@@ -32,86 +32,93 @@ where:
 | energy | non_electricity | GJ per person per year | As above, non-electricity (e.g., natural gas, oil) only. |
 | agriculture | corn / rice / soy / sorghum / cassava / wheat_combined / wheat_spring / wheat_winter | `log_yield_change` | Log change in crop yield (kg/Ha, log scale): $\log(\text{yield}_{\text{climate}}) - \log(\text{yield}_{\text{histclim}})$. |
 
-The table gives the physical layer. The valued layer of each sector, in dollars per
-person, is described with the inputs of the release in [Inputs](inputs.md).
+This table covers the physical layer. Each sector's valued layer is in
+dollars per person; [Inputs](inputs.md) describes it with the release
+inputs.
 
 Energy is in GJ per person per year, the unit of the energy paper (Rode et al.,
-2021). The files of the energy projection label their variable `kWh/pc`; its
-values are GJ per person. The fuel prices are per kWh, so the valued layer
-puts the outcome in kWh, 1000/3.6 = 277.78 kWh a GJ, before it is priced.
+2021). The energy projection files label their variable `kWh/pc`, but its
+values are GJ per person. Fuel prices are per kWh, so the valued layer converts
+the outcome to kWh, 1000/3.6 = 277.78 kWh per GJ, before pricing it.
 
-Sign conventions:
+Sign of $D$ means different things in each sector:
 
 - Mortality: positive $D$ means excess deaths.
-- Labor: negative $D$ means productivity loss (typical sign under warming for hot countries); positive $D$ means small gain (occasional in temperate countries).
+- Labor: negative $D$ means a loss of productivity, the usual sign under warming in hot countries. Positive $D$ means a small gain, which happens at times in temperate countries.
 - Energy (total / electricity): positive $D$ means more energy consumed.
 - Energy (non-electricity): typically negative under warming.
 - Agriculture: negative $D$ means yield decline.
 
 ## Temperature units
 
-- Variable: global mean surface temperature (GMST) anomaly. Each CMIP5 GCM's
-  annual global-mean tas (including SMME surrogate patterns) is expressed as
-  an anomaly against that GCM's own climatology, then averaged across GCMs
-  within each (rcp, year). Source: the CIL `GMST_damage-function` (GMTanom)
-  product.
+- Variable: global mean surface temperature (GMST) anomaly. For
+  each CMIP5 climate model, including the SMME surrogate patterns, the annual
+  global mean of tas is taken as an anomaly from that model's own
+  climatology. These anomalies are then averaged over the climate models for
+  each RCP and year. Source: CIL product `GMST_damage-function` (GMTanom).
 - Units: °C.
-- Baseline: the climatology of the reference period of the input, 2001 to
-  2010 in release 2.0.0. The package does not rebase the temperature.
-  `data.temperature_reference_period` in the config records the period for the
-  output files and must match the input; its default, 1986 to 2005, is the
-  period of release 1.3.1.
-  The ensemble-mean anomaly is zero over the baseline period by construction.
-- Scope: global, not regional. Every impact region shares the same $T$ within
-  a given (rcp, year); regional variation in damages enters only through the
-  region-specific coefficients $\alpha_i$, $\beta_i$ and income $Y_{it}$.
+- Baseline: climatology of the input's reference period, 2001 to 2010
+  since release 2.0.0. The package does not rebase temperature.
+  `data.temperature_reference_period` in the config records the period in
+  output files, and it must match the input. Its default, 1986
+  to 2005, is the period of release 1.3.1. Over the baseline period, the
+  anomaly averaged over models is zero by construction.
+- Scope: global, not regional. Every impact region has the same $T$ in a
+  given RCP and year. Damages differ between regions only through their own
+  coefficients $\alpha_i$ and $\beta_i$ and their income $Y_{it}$.
 
 ## Income units
 
-- Variable: GDP per capita, the variable `gdppc` of the CIL socioeconomic
-  store `integration-econ-bc39.zarr`, by impact region, year, SSP and model,
-  used as it is. For a country, the population-weighted mean over its impact
-  regions.
+- Variable: GDP per capita, variable `gdppc` of the CIL socioeconomic
+  store `integration-econ-bc39.zarr`. It is given for each impact region,
+  year, SSP and economic model, and is used as it is. A country takes the
+  mean over its impact regions, weighted by population.
 - Units: 2019 USD PPP per person.
-- Source: the SSP projections of the IIASA GDP and OECD Env-Growth models, as
-  held in that store.
-- Use: apply the parameters with income in this same unit. The regional fit is
-  on $N / Y^{\gamma}$, so an income in another unit, $c$ times this one,
-  multiplies every damage by $c^{\gamma}$. Income in 2005 USD PPP, for example,
-  is about 1/1.29 of this one.
+- Source: SSP projections of the IIASA GDP and OECD Env-Growth models,
+  as that store holds them.
+- Use: apply the parameters with income in this same unit. The regional fit
+  is on $N / Y^{\gamma}$, so an income in another unit, $c$ times this one,
+  multiplies every damage by $c^{\gamma}$. For example, income in 2005 USD
+  PPP is about 1/1.29 of this one.
 
 ## Resolution
 
-Parameters are estimated and published at two resolutions:
+Parameters are estimated at two resolutions:
 
-- Impact Region (IR): ~24,000 sub-national regions defined by the CIL
-  region hierarchy. The default scientific resolution.
-- Country: 245 to 253 country codes (ISO3-equivalent), obtained by
-  population-weighted aggregation from the underlying impact-region data.
+- Impact Region (IR): about 24,000 regions within countries, defined by
+  the CIL region hierarchy. This is the main resolution for research.
+- Country: 245 to 253 country codes, like ISO3 codes. Each country is the
+  population-weighted aggregate of its impact regions.
+
+Each dataset is fitted on means over the Monte Carlo draws. It is also
+fitted on every draw: by country since release 2.0.0 (`<sub>_country_draws`),
+and by impact region since release 2.1.0 (`<sub>_draws`). A dataset on every
+draw has the gamma and 19 quantiles of the same dataset fitted on means.
 
 ## Files in each parameter bundle
 
-For every `(sector, subsector, resolution)` combination on Zenodo:
+Each fit writes four files, one set for each sector, subsector and resolution:
 
 | File | Contents |
 |------|----------|
 | `<sector>__<sub>__regional_parameters.csv` | Per-region parameters (one row per region × gamma quantile) |
 | `<sector>__<sub>__global_results.json` | Globally-fitted gamma + 19 quantile values + R² |
 | `<sector>__<sub>__metadata.json` | Full run config + summary statistics |
-| `<sector>__<sub>__README.md` | Per-sector unit summary and provenance |
+| `<sector>__<sub>__README.md` | Unit summary and provenance of the dataset |
 
-A dataset with a layer has it after the subsector in these names
-(`<sector>__<sub>__<layer>__...`), and its folder in the archive is
-`<sector>/<layer>/<resolution>/<sub>/`.
+When a dataset has a layer, it comes after the subsector in these names
+(`<sector>__<sub>__<layer>__...`). The Zenodo archive keeps the first
+three files in folder `<sector>/<layer>/<resolution>/<sub>/`, without the
+prefix (`regional_parameters.csv`, `global_results.json`,
+`metadata.json`). In place of the fourth it has one README per sector.
 
 ## Reproducing
 
 Code: <https://github.com/ClimateImpactLab/flex-damage>.
 
-The estimation and report pipeline is developed at the Climate Impact Lab
-and runs on the University of Chicago Research Computing Center (RCC).
-End-to-end reproduction (from raw projection-system Monte Carlo outputs
-through to parameters and reports) requires access to the RCC and to the
-shared Climate Impact Lab data directories on Midway. Without that
-access, the codebase can still be inspected, and the published parameters
-can be downloaded directly from Zenodo.
+Climate Impact Lab develops the estimation pipeline, which runs at the
+Research Computing Center (RCC) of the University of Chicago. Reproducing
+the whole chain, from Monte Carlo output of the projections to parameters
+and reports, needs access to the RCC and to Climate Impact Lab shared data
+folders on Midway. Without that access, anyone
+can still read the code and download the parameters from Zenodo.

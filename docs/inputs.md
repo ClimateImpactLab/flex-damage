@@ -1,144 +1,155 @@
 # Inputs
 
-The configs of the release, those under `configs/` that set `sector.layer`, read
-their input tables from one folder on the Research Computing Center of the
-University of Chicago:
+Release configs are those under `configs/` that set `sector.layer`. They read
+their input tables from one folder on the cluster of the Research Computing
+Center of the University of Chicago:
 
 ```
 /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/<sector>/<layer>/<resolution>/
 ```
 
-The layer is `physical` or `valued` and the resolution is `ir` (impact regions)
-or `country`. A config names its table by its path under `inputs/`, as in
-`energy/physical/ir/<file>.parquet`, and not the folder itself:
-[Pipeline](pipeline.md) says how a config is run.
+Layer is `physical` or `valued`. Resolution is `ir` for impact regions or
+`country`. The release workflow links these tables into the new release's
+`inputs/` folder. It also builds there the draws folders that datasets by
+impact region on every draw read (`<sector>/<layer>/ir_draws/`). A config
+names its table by its path inside `inputs/`, as in
+`energy/physical/ir/<file>.parquet`, and not by the full folder. This keeps
+configs free of paths that only exist on one machine.
+[Pipeline](pipeline.md) explains how to run a config.
 
-`MANIFEST.json` at the top of the folder lists every file with
-what built it, its rows, columns, units and sha256, and where it was copied
-from. The tables are built from the projection outputs outside this repository
-and are not distributed with the package, so running these configs needs
-access to that folder.
+`MANIFEST.json`, at the top of the folder, lists every file. For each file it
+gives what built it, its rows, columns, units and sha256, and where it was
+copied from. Tables are built from projection outputs, which live outside
+this repository. They are not distributed with the package, so running these
+configs needs access to that folder.
 
-## Builders of the tables
+## Table builders
 
-The scripts that built these tables are not part of the package. A copy of
-each is kept beside the tables, in
+Scripts that built these tables are not part of the package. A copy of each
+script is kept beside the tables, in
 
 ```
 /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/builders/
 ```
 
-with `BUILD.md`, which gives for every table the steps that produced it, their
-commands, the projection outputs they read and where its entry is in
-`MANIFEST.json`. The scripts `scripts/build_*_input.py` of this repository
-built the inputs of release 1.3.1. They do not build the tables of release
-2.0.0.
+together with `BUILD.md`. For every table, `BUILD.md` gives the steps that
+produced it, their commands, the projection outputs they read and the table's
+entry in `MANIFEST.json`. This repository's `scripts/build_*_input.py` built
+the inputs of release 1.3.1. They do not build release 2.0.0 tables.
 
-The package builds these tables itself, from the projection store of the
-sector, with the command that writes the draws folders
-([below](#impact-region-datasets-on-every-draw)) and the same arguments:
+The package can also build these tables itself, from the sector's projection
+store. It uses the same command and arguments as for draws folders
+([below](#impact-region-datasets-on-every-draw)):
 
 ```bash
 flexdamage-build labor --layer physical --target means ... --out labor/physical/means
 flexdamage-build labor --layer physical --target country-draws ... --out labor/physical/country_draws
 ```
 
-`--target means` writes `ir_means.parquet` and `country_means.parquet`: one row
-per scenario, year and region, the outcome of each climate model averaged over
-its batches and then over the climate models with their weights. Where a
-climate model has no value the others share its weight, and `n_models` counts
-those that went in. `--target country-draws` writes `country_draws.parquet`: one
-row per scenario, batch, climate model, year and country. The outcome of a
-country is the mean of its impact regions weighted by population, or their sum
-over the population of the country when the store holds totals. Mortality
-physical and the crops take it from the files the projection aggregated
-itself, which each leaf holds beside its own; a leaf without them is left out
-of the tables by country. Agriculture valued keeps the trading group of each
-region, and a country has the group most of its regions have. A row none of
-whose outcomes has a value is not written. Each table has its entry beside
-it, `<table>.manifest.json`, with its rows, columns, units and sources.
+`--target means` writes `ir_means.parquet` and `country_means.parquet`. These
+have one row per scenario, year and region. Each climate model's outcome is
+first averaged over its batches. These averages are then averaged over
+climate models, each with its weight. Where a climate model has no value,
+other models share its weight, and `n_models` counts the models that went
+in.
 
-The growth model is in the column `model`, and the temperature as the
-temperature file has it in `temperature_anomaly`. The tables on means hold the
-numbers of the tables of release 2.0.0: to the last bit for labor, energy
-physical and mortality physical by impact region, and to the rounding of the
-sums for the others. Energy valued by country differs by the rounding of 32
-bits, because the library values each region before it takes a mean. The rows
-of 2.0.0 without a value are not in them.
+`--target country-draws` writes `country_draws.parquet`, which keeps every
+draw. It has one row per scenario, batch, climate model, year and country. A
+country's outcome is the mean of its impact regions, weighted by population.
+When the store holds totals instead, it is their sum divided by the country's
+population. For mortality physical and crops, the outcome by country comes
+from files the projection aggregated itself, which each leaf holds beside its
+own. A leaf without these files is left out of the country tables.
+Agriculture valued keeps each region's trading group, and a country takes the
+group most of its regions have. A row with no value in any of its outcomes is
+not written. Each table has an entry beside it, `<table>.manifest.json`, with
+its rows, columns, units and sources.
 
-The tables on means of energy valued are not those of release 2.0.0, which
-priced the outcome in GJ at prices per kWh. The workflow of a release builds
-them with `--target means`, as `inputs/energy/valued/ir/energy_ir_means.parquet`
-and `inputs/energy/valued/country/energy_country_means.parquet`: their numbers
-are those of 2.0.0 times 277.78, the kWh of a GJ, to the rounding of the sums.
+The growth model is in column `model`. Column `temperature_anomaly` holds the
+temperature as the temperature file has it. Tables on means reproduce the
+numbers of release 2.0.0 tables. For labor, energy physical and mortality
+physical by impact region they match to the last bit. For the others they
+match up to rounding of the sums. Energy valued by country differs by
+rounding of 32-bit numbers, because the library values each region before it
+takes a mean. Rows of 2.0.0 with no value are left out.
+
+Tables on means of energy valued are not those of release 2.0.0, which priced
+the outcome in GJ at prices per kWh. The release workflow builds them with
+`--target means`, as `inputs/energy/valued/ir/energy_ir_means.parquet` and
+`inputs/energy/valued/country/energy_country_means.parquet`. Their numbers are
+those of 2.0.0 times 277.78, the kWh in a GJ, up to rounding of the sums.
 
 ## Rows and columns of a table
 
-Each table has one row per scenario (RCP, SSP and economic model), year and
-region. The outcome is the mean over climate models, each with its weight.
-A dataset by country fitted on these means has `_country_means` in its name.
-The configs name the columns they read:
+Each table has one row per scenario, year and region. A scenario is an RCP,
+an SSP and an economic model. The outcome is the mean over climate models,
+each with its weight. A dataset by country fitted on these means has
+`_country_means` in its name. Each config names the columns it reads:
 
 | Column | Meaning |
 |--------|---------|
 | `region`, `year` | Region code and year. |
-| `rcp`, `ssp` | The scenario. |
-| outcome | One column per subsector, named in `data.columns.y` of its config. |
-| `temperature_anomaly_2001_2010` | Global mean temperature anomaly relative to 2001 to 2010, the period the configs fit on. |
-| `temperature_anomaly_1986_2005` | The same anomaly relative to 1986 to 2005, the period of release 1.3.1. |
-| `gdppc` | GDP per capita, 2019 USD PPP per person, from the CIL store `integration-econ-bc39.zarr`. |
-| `pop` | Population, the weight of the fit. |
+| `rcp`, `ssp` | Scenario. |
+| outcome | One column for each subsector. Its config names it in `data.columns.y`. |
+| `temperature_anomaly_2001_2010` | Global mean temperature anomaly relative to 2001 to 2010. Configs fit on this one. |
+| `temperature_anomaly_1986_2005` | Same anomaly relative to 1986 to 2005, the reference period of release 1.3.1. |
+| `gdppc` | GDP per capita, in 2019 USD PPP per person, from the CIL store `integration-econ-bc39.zarr`. |
+| `pop` | Population, the fit weight. |
 
-Mortality by country names its outcome and temperature with the suffix
-`_model_weighted`. Agriculture valued also has `trading_group`, the column
-its standard error is clustered by.
+Mortality by country names its outcome and temperature with suffix
+`_model_weighted`. Agriculture valued also has `trading_group`, because its
+standard error is clustered by trading group.
 
 ## Country datasets on every draw
 
 Each dataset by country comes twice. `<name>_country_means` is fitted on the
 means described above. `<name>_country_draws` is fitted on every Monte Carlo
-draw: one row per batch and climate model, with the temperature of the draw's
-own climate model. Energy has no batches, so its rows are climate models.
-This is the fit that release 1.3.1 published as `<name>_country`.
+draw instead. It has a row per batch and climate model, and each row takes
+its own climate model's temperature. Energy has no batches, so each of its
+rows is a climate model. Release 1.3.1 had this fit under the name
+`<name>_country`.
 
-In a dataset on draws gamma is fixed at the value fitted on the means, and the
-gamma fitted on the draws is kept beside it as `gamma_fitted` in
-`global_results.json`. Its 19 quantiles all equal that value. With
-`estimation.gamma.fixed_se` set to the standard error of the fit on the means,
-they are the 19 quantiles of the dataset on means instead. Everything else in
-its config is that of the dataset on means. Agriculture valued keeps SSP2 and
-SSP3, as its dataset on means does.
+A dataset on draws fixes gamma at the value fitted on means, so both fits
+scale damages with income in the same way. The gamma the draws give by
+themselves is still saved, as `gamma_fitted` in `global_results.json`. With a
+fixed gamma alone, all 19 quantiles equal that value. The workflow also sets
+`estimation.gamma.fixed_se` to the standard error of the fit on means, and
+then the 19 quantiles are those of the same dataset fitted on means.
+Everything else in the config is the same as for the dataset on means.
+Agriculture valued keeps SSP2 and SSP3, as its dataset on means does.
 
-The tables per draw are large and are not kept. The configs name them
-`inputs/<sector>/<layer>/country_draws/<name>_country_draws.parquet`, where the
-name is the sector, or the crop. The workflow of a release builds each from
-the projection store with `flexdamage-build --target country-draws`, and
-`MANIFEST.json` says what it was built from.
+Tables with every draw are large, so they are not kept. Configs name them
+`inputs/<sector>/<layer>/country_draws/<name>_country_draws.parquet`, where
+the name is the sector, or the crop for agriculture. The release workflow
+builds each one from the projection store with
+`flexdamage-build --target country-draws`. `MANIFEST.json` records what it
+was built from.
 
 ## Impact region datasets on every draw
 
 A dataset named `<name>_draws` is fitted by impact region on every draw. With
-24,378 regions, 90 years and several thousand draws its rows are 12 to 17
-billion, too many to keep as a table. Its input is a draws folder instead: the
-list of the leaves of the projection to read, and what else a row needs. The
-fit reads the outcome from the leaves themselves and never stores the rows:
-[Pipeline](pipeline.md#fits-on-every-draw) says how.
+24,378 regions, 90 years and several thousand draws, it has 8 to 16 billion
+rows. Energy has half a billion, because it has no batches. That is too many
+rows to keep as a table. The input is a draws folder instead. It lists which
+projection leaves to read and holds everything else a row needs. The fit
+reads the outcome from the leaves themselves and never stores the rows.
+[Pipeline](pipeline.md#fits-on-every-draw) explains how.
 
-A leaf is one draw of the projection: a batch of the Monte Carlo, a scenario
-(RCP), a climate model, a growth model and an SSP.
+A leaf is one projection draw. It belongs to one Monte Carlo batch, one RCP,
+one climate model, one growth model and one SSP.
 
 | Sector | Layer | A leaf | Outcome |
 |--------|-------|--------|---------|
-| labor | physical, valued | A folder of the projection tree, with the file of the projection and the one with the historical climate. | The first less the second, for all workers and for each risk group. The valued layer is a total of the region, put per person. |
-| mortality | physical | A folder of the projection tree, with the projection, the one with the historical climate and the adaptation costs. | Deaths per person with full adaptation and the upper bound of its costs, less the historical climate. |
-| mortality | valued | A member of the store of a batch: an RCP, a climate model, an SSP and a growth model. | Monetized deaths less those of the historical climate, plus the monetized costs, over the population. |
-| agriculture | physical | A folder of the tree of a crop, with two files named after the crop. | The log change in yield, less the historical climate. |
-| agriculture_value | valued | A folder of the valuation tree, with one file. | The change in welfare of the region, over its population. The trading group of each region is kept, to cluster by. |
-| energy | physical, valued | A member of the median runs, in the tree of each fuel. Energy has no batches. | Each fuel less its historical climate, and their sum, in GJ per person. The valued layer is each fuel in kWh (277.78 kWh a GJ) times its price by country and year, which is per kWh. |
+| labor | physical, valued | A folder of the projection tree. It holds the projection file and the historical climate file. | Projection minus historical climate, for all workers and for each risk group. The valued layer is a regional total, divided by population. |
+| mortality | physical | A folder of the projection tree. It holds the projection, the historical climate file and adaptation costs. | Deaths per person with full adaptation plus the upper bound of its costs, minus historical climate. |
+| mortality | valued | A member of a batch store, for one RCP, climate model, SSP and growth model. | Monetized deaths minus those of historical climate, plus monetized costs, divided by population. |
+| agriculture | physical | A folder of a crop tree, with two files named after the crop. | Log change in yield, minus historical climate. |
+| agriculture_value | valued | A folder of the valuation tree, with one file. | Change in regional welfare, divided by population. Each region's trading group is kept, because the fit clusters by it. |
+| energy | physical, valued | A member of the median runs, in each fuel tree. Energy has no batches. | Each fuel minus its historical climate, and the sum of fuels, in GJ per person. The valued layer converts each fuel to kWh (277.78 kWh per GJ) and multiplies it by its price per kWh, by country and year. |
 
-`flexdamage-build` writes the folder from the projection store of the sector,
-the temperature file, the income store and the folder of the weights tables of
-the climate models:
+`flexdamage-build` writes the folder. It reads the sector's projection store,
+the temperature file, the income store and the folder of climate model
+weight tables:
 
 ```bash
 flexdamage-build labor --layer physical --target ir-draws \
@@ -149,40 +160,41 @@ flexdamage-build labor --layer physical --target ir-draws \
     --out labor/physical/ir_draws/labor_ir_draws --workers 32
 ```
 
-`--years FIRST LAST` takes other years than those of the sector, and
-`--prices FILE` gives the prices of a layer valued at prices. The folder has
-no date in a name, and its files are these:
+`--years FIRST LAST` sets other years than the sector's. `--prices FILE` gives
+prices for a layer valued at prices. No file name in the folder holds a date,
+so the same inputs always give the same names. The folder holds these files:
 
-| File | What it holds |
+| File | Contents |
 |------|---------------|
-| `leaves.parquet` | One row per leaf: its batch, RCP, climate model, growth model and SSP, where it is, whether it is used and why not, and its weight. |
-| `temperature.parquet` | The temperature anomaly of each climate model and year, as the temperature file has it and relative to 2001 to 2010. |
+| `leaves.parquet` | One row per leaf: its batch, RCP, climate model, growth model and SSP, where it is, whether it is used (and if not, why), and its weight. |
+| `temperature.parquet` | Temperature anomaly of each climate model and year, both as the temperature file has it and relative to 2001 to 2010. |
 | `economics.parquet` | GDP per capita and population by SSP, growth model, year and region. |
-| `regions.parquet` | The regions in the order of the arrays of a leaf, with their country. |
-| `prices.parquet` | The price of each fuel by country and year. Energy valued alone. |
-| `draws.json` | The sector, layer, outcomes, units and years, the leaves used and left out by reason, and the sources with their sha256. |
+| `regions.parquet` | Regions, in the order of a leaf's arrays, with their country. |
+| `prices.parquet` | Price of each fuel by country and year. Only energy valued has it. |
+| `draws.json` | Sector, layer, outcomes, units and years. It also counts leaves used and left out, by reason, and lists sources with their sha256. |
 
-A leaf is used when it has the files of its sector, its scenario is one the
-sector fits, and its climate model has a temperature series. The module of
-each sector, under `src/flexdamage/build/sectors/`, says what its leaves must
-hold. The others stay in `leaves.parquet` with the reason, and `draws.json`
-counts them by reason.
+A leaf is used when three things hold. It has its sector's files, its
+scenario is one the sector fits, and its climate model has a temperature
+series. Each sector's module, under `src/flexdamage/build/sectors/`, says
+what its leaves must hold. Unused leaves stay in `leaves.parquet` with the
+reason, and `draws.json` counts them by reason.
 
-The weight of a row is the population of its region times the weight of its
-leaf. The weight of a leaf is the weight of its climate model in the weights
-table of its RCP, over the number of leaves of that model used in its scenario
-(RCP, SSP and growth model): a model keeps its weight however many batches it
-has. The build stops when a climate model with a weight has no leaf to use in
-a scenario, and names the scenarios and the models. The weight of such a model
-is not shared among the others. `--absent-as-zero` gives the weight 0 to a
-climate model the tables do not list.
+A row's weight is its region's population times its leaf's weight. A leaf's
+weight is its climate model's weight in its RCP's weight table, divided by
+the number of leaves of that model used in its scenario. Here a scenario is
+one RCP, SSP and growth model. This way a climate model keeps the same total
+weight however many batches it has. When a climate model with a weight has no
+leaf to use in a scenario, the build stops and names the scenarios and
+models. Such a model's weight is not shared among the others.
+`--absent-as-zero` gives weight 0 to a climate model the weight tables do not
+list.
 
-A config reads the folder with `data.format: draws`. `data.source` is the
-folder, `columns.y` one of the outcomes listed in `draws.json`,
-`columns.temperature` a column of `temperature.parquet`, and `columns.cluster`,
-if any, a column of `regions.parquet` or of the leaves. The fit takes the sums
-backend, and as for the country datasets on every draw gamma is fixed at the
-value fitted on the means, with the gamma fitted on the draws kept as
+A config reads the folder with `data.format: draws`. Then `data.source` is the
+folder and `columns.y` is one of the outcomes listed in `draws.json`.
+`columns.temperature` is a column of `temperature.parquet`. `columns.cluster`,
+when set, is a column of `regions.parquet` or of the leaves. The fit uses the
+sums backend. As for country datasets on every draw, gamma is fixed at the
+value fitted on means, and the gamma the draws give by themselves is saved as
 `gamma_fitted`:
 
 ```yaml
@@ -212,30 +224,30 @@ estimation:
 | mortality | valued | 2019 USD per person per year | |
 | labor | physical | minutes per worker per day | All workers, high-risk workers and low-risk workers. Gamma is fixed at 0 for the two risk groups. |
 | labor | valued | 2005 PPP USD per person per year | Gamma is fixed at 1 for the two risk groups. |
-| energy | physical | GJ per person per year | Total, electricity and other fuels. The files of the projection label it `kWh/pc`; the values are GJ. |
-| energy | valued | dollars per person per year | Prices per kWh that grow 1.4 percent a year, on the outcome put from GJ to kWh. The currency year of the prices is not established. |
+| energy | physical | GJ per person per year | Total, electricity and other fuels. The projection files label it `kWh/pc`, but the values are GJ. |
+| energy | valued | 2005 USD per person per year | Valued at prices per kWh that grow 1.4 percent a year, after converting GJ to kWh. |
 | agriculture | physical | log change in yield | Eight crops. |
-| agriculture_value | valued | dollars per person per year | Fitted on SSP2 and SSP3. SSP4 is left out because its valuation in the source data is not usable. |
+| agriculture_value | valued | 2005 USD per person per year | Fitted on SSP2 and SSP3. SSP4 is left out because its valuation in the source data is not usable. |
 
-Every config of the release fits gamma on the log of the absolute outcome
-(`estimation.gamma.dependent: log_abs`) and names the unit class of its
-outcome: `physical` for physical outcomes, `open` for physical energy and
-`monetary` for the valued layers.
+Every release config fits gamma on the log of the absolute outcome
+(`estimation.gamma.dependent: log_abs`). Each config also names its outcome's
+unit class: `physical` for physical outcomes, `open` for physical energy and
+`monetary` for valued layers.
 
 ## Results
 
-The configs fit the regions without constraints and write the result files of
-every dataset to one flat folder,
-`/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/unconstrained/`. This is
-the main set of results of the release.
+Configs fit regions without constraints. They write every dataset's result
+files to one flat folder,
+`/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters/unconstrained/`. This
+is the release's main set of results.
 
-A second set, in `v2.0.0/parameters/constrained/`, comes from the same configs
-with `estimation.constraints.preset` changed from `none` to `bounds`. That
-applies the bound each config lists, the one release 1.3.1 put on beta: at
-least 0 for mortality and energy, at most 0 for labor, agriculture and
-agriculture valued. The metadata of a dataset names its preset and its
-constraints. The gamma of a dataset is the same in both sets, since the
-constraints act on the regional fit alone.
+A second set, in `v2.0.0/parameters/constrained/`, comes from the same
+configs with `estimation.constraints.preset` changed from `none` to
+`bounds`. This applies the bound on beta that each config lists, which is
+the bound release 1.3.1 used. Beta is at least 0 for mortality and energy,
+and at most 0 for labor, agriculture and agriculture valued. A dataset's
+metadata names its preset and constraints. A dataset's gamma is the same in
+both sets, because constraints act only on the regional fit.
 
-The folder `parameters/` one level up from `v2.0.0/` holds the output of the
-run behind release 1.3.1 and is not changed.
+Folder `parameters/`, one level above `v2.0.0/`, holds the output of the run
+behind release 1.3.1. It is left unchanged.
