@@ -10,6 +10,8 @@ quantities (red on the damaging side of the sector), YlGnBu for magnitudes.
 """
 from __future__ import annotations
 
+import re
+
 import matplotlib as mpl
 import numpy as np
 from matplotlib.colors import BoundaryNorm, ListedColormap
@@ -52,6 +54,8 @@ RC = {
     "figure.dpi": 150, "savefig.dpi": 300, "savefig.transparent": True,
     "figure.facecolor": "none", "axes.facecolor": "none",
     "pdf.fonttype": 42, "svg.fonttype": "none", "mathtext.default": "regular",
+    "mathtext.fontset": "custom", "mathtext.rm": "sans", "mathtext.it": "sans:italic", "mathtext.bf": "sans:bold",
+    "mathtext.cal": "sans", "mathtext.sf": "sans", "mathtext.tt": "monospace",
 }
 
 
@@ -133,5 +137,16 @@ def fmt(x, digits=3):
 
 
 def cap(text):
-    """Sentence case for an axis label, leaving units such as kWh as they are written."""
-    return text if text[:3] in ("kWh",) else text[:1].upper() + text[1:]
+    """Sentence case for an axis label, leaving units such as GJ as they are written."""
+    return text if text.split(" ")[0] in ("GJ", "kWh") else text[:1].upper() + text[1:]
+
+
+SANS = "'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif"
+FONT = re.compile(r"font-family:\s*[^;\"]+")
+
+
+def one_font(svg):
+    """Every text of an SVG in the same sans-serif fonts. Matplotlib names the one font it found where the figure
+    was made (Liberation Sans on Midway, STIXGeneral for a symbol it lacks), and a browser without that font falls
+    back to a serif one."""
+    return FONT.sub("font-family: " + SANS, svg)

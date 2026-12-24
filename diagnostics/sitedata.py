@@ -17,10 +17,18 @@ import paths
 from datasets import BY_SLUG, SPECS, Spec
 
 RUNS = ("unconstrained", "constrained")
-RESOLUTIONS = ("ir", "country", "draws")
-RES_TEXT = {"ir": "Impact regions", "country": "Countries, fitted on means", "draws": "Countries, fitted on every draw"}
-UNITS = {"ir": ("impact region", "impact regions"), "country": ("country", "countries"),
-         "draws": ("country", "countries")}
+RESOLUTIONS = ("ir", "ir_draws", "country", "draws")
+RES_TEXT = {"ir": "Impact regions", "ir_draws": "Impact regions, fitted on every draw",
+            "country": "Countries, fitted on means", "draws": "Countries, fitted on every draw"}
+UNITS = {"ir": ("impact region", "impact regions"), "ir_draws": ("impact region", "impact regions"),
+         "country": ("country", "countries"), "draws": ("country", "countries")}
+# a fit on every draw and the fit on means of the same units, whose gamma and quantiles it takes
+TWIN = {"ir_draws": "ir", "draws": "country"}
+
+
+def is_ir(resolution):
+    """The fit is by impact region, on means or on every draw."""
+    return resolution in ("ir", "ir_draws")
 # The six sample regions, found by the coordinates of their city in the geometry
 SAMPLE_CITIES = [("Chicago", "USA", 41.88, -87.63), ("New Delhi", "IND", 28.61, 77.21),
                  ("Sao Paulo", "BRA", -23.55, -46.63), ("Lagos", "NGA", 6.52, 3.38),
@@ -89,7 +97,7 @@ def _json(path):
 
 
 def geometry_file(resolution):
-    rel, _ = GEOMETRY["ir" if resolution == "ir" else "country"]
+    rel, _ = GEOMETRY["ir" if is_ir(resolution) else "country"]
     return paths.DATA / rel
 
 
@@ -112,7 +120,12 @@ class Dataset:
         self.spec: Spec = BY_SLUG[slug]
 
     def base(self, resolution):
-        return {"ir": self.spec.base_ir, "country": self.spec.base_country, "draws": self.spec.base_draws}[resolution]
+        return {"ir": self.spec.base_ir, "ir_draws": self.spec.base_ir_draws, "country": self.spec.base_country,
+                "draws": self.spec.base_draws}[resolution]
+
+    def present(self, resolution):
+        """The release has this fit: its result files of the main run are there."""
+        return self.has("parameters", resolution)
 
     def files(self, part, resolution):
         return [paths.DATA / n for n in PARTS[part](self.base(resolution))]
@@ -134,7 +147,7 @@ class Dataset:
         ns = SimpleNamespace(resolution=resolution, real=True, spec=self.spec, provenance="real")
         for part in needs:
             if part == "geometry":
-                ns.geometry = _geometry("ir" if resolution == "ir" else "country")
+                ns.geometry = _geometry("ir" if is_ir(resolution) else "country")
                 continue
             files = [str(f) for f in self.files(part, resolution)]
             if part == "parameters":
@@ -159,7 +172,7 @@ class Dataset:
 
     def samples(self, ns):
         """The six sample units of a resolution: region codes found by city coordinates, or the ISO3 codes."""
-        if ns.resolution != "ir":
+        if not is_ir(ns.resolution):
             have = set(ns.med.index)
             return [(COUNTRY_NAMES[c], c) for _, c, _, _ in SAMPLE_CITIES if c in have]
         g = ns.geometry
@@ -203,3 +216,79 @@ def all_gammas():
                              n_regions=ns.metadata["output_stats"]["n_regions"],
                              n_obs=gr.get("n_obs"), r_squared=gr.get("r_squared")))
     return pd.DataFrame(rows)
+
+
+@lru_cache(maxsize=1)
+def draws_gammas():
+    """For each fit on every draw and its twin on means: the gamma fitted on means and its standard error, the gamma
+    fitted on every draw and its clustered standard error, and whether the fit on every draw holds the gamma and the
+    quantiles of its twin, as it should. One row per pair that the release has."""
+    rows = []
+    for s in SPECS:
+        d = Dataset(s.slug)
+        for draws, means in TWIN.items():
+            try:
+                nd, _ = d.get(draws, [])
+                nm, _ = d.get(means, [])
+            except Missing:
+                continue
+            gd, gm = nd.global_results, nm.global_results
+            fitted = gd.get("gamma_fitted") or {}
+            # a gamma the config fixes on means too (the labor risk groups) keeps its fitted value beside it
+            means_fit = gm.get("gamma_fitted") or {"gamma": gm["gamma"], "gamma_se": gm["gamma_se"]}
+            qd, qm = gd.get("gamma_quantiles") or [], gm.get("gamma_quantiles") or []
+            rows.append(dict(
+                slug=s.slug, sector=s.sector if s.sector != "agriculture_value" else "agriculture",
+                subsector=s.label, layer=s.layer, resolution=means, unit_class=s.unit_class,
+                config_fixed=s.fixed is not None,
+                gamma_files=gm["gamma"], gamma_means=means_fit["gamma"], se_means=means_fit["gamma_se"],
+                gamma_draws=fitted.get("gamma", np.nan), se_draws=fitted.get("gamma_se", np.nan),
+                same_gamma=bool(np.isclose(gd["gamma"], gm["gamma"], rtol=0, atol=1e-12)),
+                same_quantiles=len(qd) == len(qm) and bool(np.allclose(qd, qm, rtol=0, atol=1e-12)),
+                n_obs_draws=gd.get("n_obs"), n_obs_means=gm.get("n_obs"),
+                n_regions=nd.metadata["output_stats"]["n_regions"]))
+    return pd.DataFrame(rows)
+
+
+def _table(name, what):
+    path = paths.HERE / name
+    if not path.exists():
+        raise Missing(what, str(path))
+    return pd.read_csv(path, sep="\t", comment="#")
+
+
+def gamma_parts():
+    """Gamma of a few datasets by impact region on every draw, fitted on the outcome and on each source of its
+    deviation from the scenario mean (gamma_parts.tsv)."""
+    return _table("gamma_parts.tsv", "the table of the gamma fitted on each source of the deviation")
+
+
+def gamma_shares():
+    """How often each source of the deviation is larger than the mean it is measured from (gamma_shares.tsv)."""
+    return _table("gamma_shares.tsv", "the table of the size of each source of the deviation")
+
+
+def resources():
+    """Time, core hours, CPU used and peak memory of every Slurm job of the release, one row per attempt, from sacct
+    (resources.py writes record/resources.tsv in the data folder)."""
+    path = paths.DATA / "record" / "resources.tsv"
+    if not path.exists():
+        raise Missing("the resources of the jobs", str(path))
+    return pd.read_csv(path, sep="\t", keep_default_na=False, na_values=[""])
+
+
+def storage():
+    """Files and size on disk of each product of the release (storage.py writes record/storage.tsv)."""
+    path = paths.DATA / "record" / "storage.tsv"
+    if not path.exists():
+        raise Missing("the sizes of the products", str(path))
+    return pd.read_csv(path, sep="\t")
+
+
+def error_pairs(slug, run="unconstrained"):
+    """zeta and eta of each impact region at the median gamma quantile, fitted on means and on every draw."""
+    d = Dataset(slug)
+    nm, _ = d.get("ir", [] if run == "unconstrained" else ["constrained"])
+    nd, _ = d.get("ir_draws", [] if run == "unconstrained" else ["constrained"])
+    mm, md = (nm.med, nd.med) if run == "unconstrained" else (nm.med_c, nd.med_c)
+    return mm[["zeta", "eta"]].join(md[["zeta", "eta"]], how="inner", lsuffix="_means", rsuffix="_draws")

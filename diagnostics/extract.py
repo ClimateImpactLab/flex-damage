@@ -22,9 +22,11 @@ in OUT/<run>/, and one manifest per run, extract_manifest.json, with the inputs 
 resolved), their sizes and modification times, the rows of each table, the sha256 of each file written and the time
 taken. The result files are not copied: they are brought to the Mac with rsync as they are.
 
-The tables of the fits on every draw (<name>_country_draws) were removed when the release was closed, so a dataset
-fitted on every draw is checked against the input of its twin fitted on means (<name>_country_means, same run): the
-projection averaged over the draws, with the twin's columns. The manifest says so (input_of).
+A dataset fitted on every draw has no table of its rows to read: by country (<name>_country_draws) its tables were
+removed when the release was closed, and by impact region (<name>_draws) its input is a draws folder, which lists the
+leaves of the projection. So it is checked against the input of its twin fitted on means, in the same run
+(<name>_country_means, or <name> by impact region): the projection averaged over the draws, with the twin's columns.
+The manifest says so (input_of).
 
 It reads only under INPUTS and PARAMETERS, writes only to OUT, and refuses a metadata.json whose input is not under
 INPUTS as written (checked as written, not resolved). The emulator is (alpha T + beta T^2) Y^gamma with the row of quantile 0.5, as the files store it, rows with
@@ -43,10 +45,22 @@ import sys
 import time
 from pathlib import Path
 
-INPUTS = os.environ.get("FD2_INPUTS", "/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs")
-PARAMETERS = os.environ.get("FD2_PARAMETERS", "/project/cil/gcp/flex_damage_funcs/v2.0.0/parameters")
+INPUTS = os.environ.get("FD2_INPUTS", "/project/cil/gcp/flex_damage_funcs/v2.1.0/inputs")
+PARAMETERS = os.environ.get("FD2_PARAMETERS", "/project/cil/gcp/flex_damage_funcs/v2.1.0/parameters")
 RUNS = ("unconstrained", "constrained")
 DRAWS = re.compile(r"^(?P<name>.+)_country_draws__(?P<layer>[a-z]+)$")
+IR_DRAWS = re.compile(r"^(?P<name>.+)_draws__(?P<layer>[a-z]+)$")
+
+
+def twin_of(base):
+    """The dataset fitted on means whose input a dataset fitted on every draw is checked against, or None."""
+    m = DRAWS.match(base)
+    if m:
+        return f"{m['name']}_country_means__{m['layer']}"
+    m = IR_DRAWS.match(base)
+    if m:
+        return f"{m['name']}__{m['layer']}"
+    return None
 YEARS_FIT = (2080, 2099)
 YEAR_CONTEXT = 2050
 
@@ -100,8 +114,7 @@ def extract(con, run_dir, out, base):
         if not p.exists():
             raise FileNotFoundError(p)
     meta = json.loads(meta_path.read_text())
-    m = DRAWS.match(base)
-    twin = f"{m['name']}_country_means__{m['layer']}" if m else None
+    twin = twin_of(base)
     if twin:   # the fit on every draw is checked against the input of its twin fitted on means
         meta = json.loads((run_dir / f"{twin}__metadata.json").read_text())
     data = meta["data"]

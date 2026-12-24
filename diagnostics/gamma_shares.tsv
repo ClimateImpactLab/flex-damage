@@ -1,0 +1,16 @@
+# Rows with a value where a source of the deviation is larger than the mean it is measured from: the Monte
+# Carlo (the draw minus its climate model mean) against the climate model mean, and the climate models (the
+# climate model mean minus the scenario mean) against the scenario mean. larger_3 and larger_10: more than 3
+# and 10 times larger. other_sign: the draw (or the climate model mean) has the other sign than that mean.
+dataset	source	rows	larger	larger_3	larger_10	other_sign
+energy__electricity_draws__physical	climate_models	570445200	129746189	40221851	11861135	56835491
+energy__total_draws__physical	climate_models	570445200	105225848	31041445	9033401	49791012
+energy__total_draws__valued	climate_models	570398400	108972344	33613242	10059383	49823495
+mortality__allcause_draws__physical	monte_carlo	17104579920	9736338436	4542411464	1513848199	5019627444
+mortality__allcause_draws__physical	climate_models	1140890400	516065761	199260421	60353559	253152971
+mortality__allcause_draws__valued	monte_carlo	12832822980	8069194692	3996781141	1340987142	4147732809
+mortality__allcause_draws__valued	climate_models	855667800	413255270	164114798	50423560	204404804
+agriculture__wheat_combined_draws__physical	monte_carlo	12497106397	4907027535	1958471020	610334036	2472903628
+agriculture__wheat_combined_draws__physical	climate_models	833142528	401333871	173517548	57864475	207075080
+labor__combined_draws__physical	monte_carlo	12835017000	5725949969	2238739038	668676491	2915808102
+labor__combined_draws__physical	climate_models	855667800	320564516	108018856	30861775	148364899

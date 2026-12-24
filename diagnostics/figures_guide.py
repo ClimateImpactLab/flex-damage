@@ -217,7 +217,7 @@ def main():
         path = OUT / f"{name}.svg"
         fig.savefig(path, metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
         # ASCII only: Greek letters and the minus sign as XML character references
-        path.write_bytes(path.read_text(encoding="utf-8").encode("ascii", "xmlcharrefreplace"))
+        path.write_bytes(fs.one_font(path.read_text(encoding="utf-8")).encode("ascii", "xmlcharrefreplace"))
         plt.close(fig)
         print("wrote", OUT / f"{name}.svg")
 
