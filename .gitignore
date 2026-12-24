@@ -44,6 +44,7 @@ reports/sector_vignette_files/
 .zenodo_out/
 reports/.ipynb_checkpoints/
 docs/paper.html
+docs/paper-appendix.md
 .vscode/
 
 # Added by the docs build from the figures archive of the release

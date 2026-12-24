@@ -14,7 +14,7 @@ on:
     inputs:
       tag:
         description: Release whose figures archive the pages show
-        default: v2.0.0
+        default: v2.1.0
 permissions:
   contents: read
   pages: write
@@ -23,7 +23,9 @@ concurrency:
   group: pages
   cancel-in-progress: false
 env:
-  TAG: ${{ inputs.tag || 'v2.0.0' }}
+  TAG: ${{ inputs.tag || 'v2.1.0' }}
+  # older releases whose diagnostics stay on the site, each with its frozen templates (diagnostics/templates/v*/)
+  OLDER: v2.0.0
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -46,7 +48,13 @@ jobs:
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          unzip -q "$RUNNER_TEMP/flexdamage-docs-figures-$TAG.zip" -d docs
+          for old in $OLDER; do
+            gh release download "$old" --repo "$GITHUB_REPOSITORY" \
+                --pattern "flexdamage-docs-figures-$old.zip" --dir "$RUNNER_TEMP"
+            unzip -q "$RUNNER_TEMP/flexdamage-docs-figures-$old.zip" 'diagnostics/*' -d docs
+            FD_DOCS_VERSION="${old#v}" python diagnostics/pages.py --site docs
+          done
+          unzip -q -o "$RUNNER_TEMP/flexdamage-docs-figures-$TAG.zip" -d docs
           FD_DOCS_VERSION="${TAG#v}" python diagnostics/pages.py --site docs
           echo "ready=true" >> "$GITHUB_OUTPUT"
       - if: steps.figures.outputs.ready == 'true'

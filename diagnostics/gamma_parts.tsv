@@ -1,0 +1,42 @@
+# Gamma of seven datasets by impact region on every draw, fitted on the outcome and on each source of its
+# deviation from the scenario mean, with the same trim, fixed effects, weights and clusters as the fit on every
+# draw. Each draw y is its scenario mean plus a deviation, and the deviation is the climate model mean minus
+# the scenario mean (climate models) plus the draw minus its climate model mean (Monte Carlo). fitted_on:
+# scenario_means, the input on means; model_means, one row per climate model, the mean over its draws;
+# every_draw; deviation, y minus the scenario mean; climate_models; monte_carlo. Energy has no Monte Carlo:
+# its draws are its climate model means, and its deviation comes from the climate models alone.
+# se: clustered standard error. job: Slurm job on Midway.
+dataset	fitted_on	gamma	se	n_obs	r_squared	job
+agriculture__wheat_combined_draws__physical	scenario_means	0.206064	0.00486522	24681159	0.801307	65663749
+agriculture__wheat_combined_draws__physical	model_means	0.112125	0.00225409	789797107	0.495689	65663749
+agriculture__wheat_combined_draws__physical	every_draw	0.0612391	0.00128421	11846956647		65631476
+agriculture__wheat_combined_draws__physical	deviation	0.03952	0.000989879	11846956659	0.403581	65663749
+agriculture__wheat_combined_draws__physical	climate_models	0.0763344	0.00167937	789797110	0.485342	65663749
+agriculture__wheat_combined_draws__physical	monte_carlo	0.0116402	0.000739517	11846956645	0.335072	65663749
+energy__electricity_draws__physical	scenario_means	0.528078	0.00926369	16638984	0.933398	65661708
+energy__electricity_draws__physical	every_draw	0.537024	0.00823998	540766990	0.825099	65661708
+energy__electricity_draws__physical	deviation	0.473413	0.0092693	540766980	0.575586	65661708
+energy__total_draws__physical	scenario_means	0.26687	0.00752299	16638984	0.870478	65661708
+energy__total_draws__physical	every_draw	0.236057	0.00633361	540766981	0.737879	65661708
+energy__total_draws__physical	deviation	0.0881728	0.00406537	540766981	0.450563	65661708
+energy__total_draws__valued	scenario_means	0.368548	0.00844548	16638300	0.920912	65661708
+energy__total_draws__valued	every_draw	0.353703	0.00604376	540744750	0.817702	65661708
+energy__total_draws__valued	deviation	0.342161	0.00707225	540744750	0.550324	65661708
+labor__combined_draws__physical	scenario_means	-0.21105	0.00225683	24958476	0.956041	65663749
+labor__combined_draws__physical	model_means	-0.204565	0.00280484	811150471	0.766886	65663749
+labor__combined_draws__physical	every_draw	-0.177853	0.00223672	12167257134		65602697
+labor__combined_draws__physical	deviation	-0.160333	0.00126337	12167257065	0.416412	65663749
+labor__combined_draws__physical	climate_models	-0.177994	0.00236596	811150472	0.531419	65663749
+labor__combined_draws__physical	monte_carlo	-0.150797	0.00084585	12167257100	0.329849	65663749
+mortality__allcause_draws__physical	scenario_means	-0.441449	0.00467945	33277968	0.82366	65661709
+mortality__allcause_draws__physical	model_means	-0.148175	0.00275757	1081533963	0.55672	65661709
+mortality__allcause_draws__physical	every_draw	0.0503443	0.00191175	16214689924		65621675
+mortality__allcause_draws__physical	deviation	0.055724	0.00231102	16214689926	0.303102	65661709
+mortality__allcause_draws__physical	climate_models	-0.0394736	0.00288262	1081533960	0.386886	65661709
+mortality__allcause_draws__physical	monte_carlo	0.138009	0.00184679	16214689940	0.319296	65661709
+mortality__allcause_draws__valued	scenario_means	0.44632	0.00415349	24958476	0.88194	65661710
+mortality__allcause_draws__valued	model_means	0.714222	0.00220284	811150470	0.655549	65661710
+mortality__allcause_draws__valued	every_draw	0.903989	0.00136093	12165177177		65622917
+mortality__allcause_draws__valued	deviation	0.90299	0.00145691	12165177177	0.550761	65661710
+mortality__allcause_draws__valued	climate_models	0.822247	0.00247966	811150470	0.567456	65661710
+mortality__allcause_draws__valued	monte_carlo	0.961176	0.00185009	12165177177	0.566911	65661710

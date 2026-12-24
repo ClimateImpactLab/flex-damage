@@ -16,6 +16,7 @@ from matplotlib.patches import Patch
 from scipy.stats import norm
 
 import figstyle as fs
+import sitedata as sd
 from datasets import GAMMA_BANDS, headline_scenario, headline_text
 
 PROJ = ccrs.EqualEarth()
@@ -43,7 +44,7 @@ _GEOM = {}
 
 
 def projected(ns):
-    key = ("ir" if ns.resolution == "ir" else "country", ns.real)
+    key = ("ir" if sd.is_ir(ns.resolution) else "country", ns.real)
     _GEOM[key] = ns.geometry
     return _projected(key, id(ns.geometry))
 
@@ -52,7 +53,7 @@ def map_panel(ax, ns, values, cmap, norm, hatch=None, edges=None):
     """values: Series indexed by region. Units without a value are drawn as no estimate."""
     g = projected(ns)
     v = values.reindex(g.region.to_numpy()).to_numpy(dtype=float)
-    lw = 0.1 if (edges if edges is not None else ns.resolution != "ir") else 0.0
+    lw = 0.1 if (edges if edges is not None else not sd.is_ir(ns.resolution)) else 0.0
     gg = g.assign(v=v)
     gg[np.isfinite(v)].plot(ax=ax, column="v", cmap=cmap, norm=norm, linewidth=lw, edgecolor=fs.GREY["border"])
     if (~np.isfinite(v)).any():
@@ -167,6 +168,11 @@ def gamma_panel(d, nss):
     centers = [g["gamma"] for g in gs]
     spread = max([g["gamma_se"] for g in gs] + [0.01])
     x0, x1 = min(centers) - 5 * spread, max(centers) + 5 * spread
+    # every quantile tick and fitted diamond inside the axis, with room for its marker
+    marks = [v for g in gs for v in (g.get("gamma_quantiles") or [])]
+    marks += [g["gamma_fitted"]["gamma"] for g in gs if g.get("gamma_fitted")]
+    if marks:
+        x0, x1 = min(x0, min(marks) - spread), max(x1, max(marks) + spread)
     if lo is not None or hi is not None:
         x0, x1 = min(x0, (lo if lo is not None else x0) - spread), max(x1, (hi if hi is not None else x1) + spread)
     x = np.linspace(x0, x1, 400)
@@ -189,10 +195,10 @@ def gamma_panel(d, nss):
     for (res, ns), yy in zip(nss.items(), (-0.06, -0.12)):
         g = ns.global_results
         q = g.get("gamma_quantiles") or [g["gamma"]] * 19
-        ax.plot(q, [yy * top] * len(q), "|", color="black", ms=4, mew=0.6)
+        ax.plot(q, [yy * top] * len(q), "|", color="black", ms=4, mew=0.6, clip_on=False)
         f = g.get("gamma_fitted")
         if f:
-            ax.plot(f["gamma"], yy * top, "D", mfc="white", mec="black", ms=3, mew=0.6)
+            ax.plot(f["gamma"], yy * top, "D", mfc="white", mec="black", ms=3, mew=0.6, clip_on=False, zorder=3)
         band = g.get("gamma_band") or {}
         if band.get("flag"):
             ax.text(max(q), yy * top, f"  {band.get('distance_se', 0):.1f} SE outside", va="center", fontsize=6)
@@ -686,4 +692,37 @@ def shape_fig(d, nss):
     ax2.set_ylabel("Share of impact regions (%)")
     ax2.legend(fontsize=6, loc="upper right")
     ax2.text(-0.15, 1.02, "b", transform=ax2.transAxes, fontsize=8, fontweight="bold")
+    return fig
+
+
+def errors_draws(d, pairs):
+    """zeta (a) and eta (b) of each impact region, fitted on every draw against fitted on means, median gamma
+    quantile, log axes, with the line of equality. pairs: sitedata.error_pairs."""
+    fig, axes = plt.subplots(1, 2, figsize=(fs.COL2, 70 * fs.MM))
+    fig.subplots_adjust(left=0.09, right=0.97, bottom=0.17, top=0.93, wspace=0.3)
+    for ax, term, letter in zip(axes, ("zeta", "eta"), "ab"):
+        x, y = pairs[f"{term}_means"], pairs[f"{term}_draws"]
+        ok = (x > 0) & (y > 0) & np.isfinite(x) & np.isfinite(y)
+        lx, ly = np.log10(x[ok]), np.log10(y[ok])
+        lo = float(np.floor(min(lx.quantile(0.001), ly.quantile(0.001)) * 2) / 2)
+        hi = float(np.ceil(max(lx.quantile(0.999), ly.quantile(0.999)) * 2) / 2)
+        hb = ax.hexbin(lx.clip(lo, hi), ly.clip(lo, hi), gridsize=60, extent=(lo, hi, lo, hi), bins="log",
+                       cmap="Greys", mincnt=1, linewidths=0, rasterized=True)
+        ax.plot([lo, hi], [lo, hi], color=fs.OKABE_ITO["vermillion"], lw=0.7, ls=(0, (3, 2)))
+        ratio = float(np.median(y[ok] / x[ok]))
+        ax.text(0.03, 0.97, f"median ratio {fs.fmt(ratio)}\n{int(ok.sum()):,} regions", transform=ax.transAxes,
+                va="top", fontsize=6)
+        ticks = np.arange(np.ceil(lo), np.floor(hi) + 1)
+        labels = [f"$10^{{{int(v)}}}$" for v in ticks]
+        ax.set_xticks(ticks, labels)
+        ax.set_yticks(ticks, labels)
+        ax.set_xlim(lo, hi)
+        ax.set_ylim(lo, hi)
+        ax.set_aspect("equal")
+        ax.set_xlabel(f"{term} fitted on means")
+        ax.set_ylabel(f"{term} fitted on every draw")
+        fs.panel_label(ax, letter, x=-0.22)
+        cb = fig.colorbar(hb, ax=ax, fraction=0.046, pad=0.03)
+        cb.set_label("Regions", fontsize=6)
+        cb.ax.tick_params(labelsize=5.5)
     return fig

@@ -1,5 +1,6 @@
-"""The 23 dataset pages of release 2.0.0. Each page has three fits of one sector, subsector and layer: by impact
-region, by country on the means over the Monte Carlo draws, and by country on every draw (69 datasets per run).
+"""The 23 dataset pages of a release. Each page has the fits of one sector, subsector and layer: by impact region
+on the means over the Monte Carlo draws, by impact region on every draw, by country on means and by country on every
+draw (92 datasets per run when a release has all four; a fit the release does not have is left out of the pages).
 
 Units, sign and constraint follow the configs of the release. Where a field is an assumption it says so.
 """
@@ -23,10 +24,15 @@ class Spec:
     bound: str                # constraint of the constrained run on beta: "min" (beta >= 0) or "max" (beta <= 0)
     fixed: float | None = None    # gamma fixed by the config
     description: str = ""
+    to_2019_usd: float | None = None   # valued layer: factor from its dollars to 2019 USD; None for a physical layer
 
     @property
     def base_ir(self):
         return f"{self.sector}__{self.subsector}__{self.layer}"
+
+    @property
+    def base_ir_draws(self):
+        return f"{self.sector}__{self.subsector}_draws__{self.layer}"
 
     @property
     def base_country(self):
@@ -52,13 +58,16 @@ def _crop(sub, label):
 
 
 MORT_UNIT = "deaths per person per year"
+# 2005 USD to 2019 USD: the factor DSCIM converts the valued projections of labor, energy and agriculture with
+USD_2005_TO_2019 = 1.273526
 SPECS = [
     Spec("mortality", "allcause", "physical", "Mortality, all causes, physical", "all causes", "physical",
          MORT_UNIT, 1e5, "deaths per 100,000 people a year", +1, "min",
          description="Excess all-cause all-age deaths per person per year attributable to climate change, with "
                      "full adaptation and the upper bound of the adaptation costs."),
     Spec("mortality", "allcause", "valued", "Mortality, all causes, valued", "all causes", "monetary",
-         "2019 USD per person per year", 1.0, "2019 USD per person a year", +1, "min", description="Value of the excess deaths, 2019 USD per person per year."),
+         "2019 USD per person per year", 1.0, "2019 USD per person a year", +1, "min",
+         description="Value of the excess deaths, 2019 USD per person per year.", to_2019_usd=1.0),
 ]
 for sub, label, fx_p, fx_v in [("combined", "all workers", None, None), ("high_risk", "high risk", 0.0, 1.0),
                                ("low_risk", "low risk", 0.0, 1.0)]:
@@ -67,22 +76,23 @@ for sub, label, fx_p, fx_v in [("combined", "all workers", None, None), ("high_r
                       fixed=fx_p, description="Change in productive minutes per worker per day."))
     SPECS.append(Spec("labor", sub, "valued", f"Labor, {label}, valued", label, "monetary",
                       "2005 PPP USD per person per year", 1.0, "2005 PPP USD per person a year", -1, "max",
-                      fixed=fx_v, description="Value of the change in productive time."))
+                      fixed=fx_v, description="Value of the change in productive time.",
+                      to_2019_usd=USD_2005_TO_2019))
 for sub, label in [("total", "total"), ("electricity", "electricity"), ("non_electricity", "other fuels")]:
     SPECS.append(Spec("energy", sub, "physical", f"Energy, {label}, physical", label, "open",
-                      "kWh per person per year", 1.0, "kWh per person a year", +1, "min",
+                      "GJ per person per year", 1.0, "GJ per person a year", +1, "min",
                       description="Climate-attributable change in energy use per person per year."))
     SPECS.append(Spec("energy", sub, "valued", f"Energy, {label}, valued", label, "monetary",
-                      "dollars per person per year", 1.0, "dollars per person a year", +1, "min",
-                      description="Value of the change in energy use, dollars per person per year (currency year "
-                                  "not established)."))
+                      "2005 USD per person per year", 1.0, "2005 USD per person a year", +1, "min",
+                      description="Value of the change in energy use, 2005 USD per person per year.",
+                      to_2019_usd=USD_2005_TO_2019))
 for args in [("cassava", "cassava"), ("corn", "corn"), ("rice", "rice"), ("sorghum", "sorghum"), ("soy", "soy"),
              ("wheat_combined", "wheat, all"), ("wheat_spring", "wheat, spring"), ("wheat_winter", "wheat, winter")]:
     SPECS.append(_crop(*args))
 SPECS.append(Spec("agriculture_value", "combined_main_spec", "valued", "Agriculture, crops valued", "crops, valued",
-                  "monetary", "dollars per person per year", 1.0, "dollars per person a year", -1, "max",
-                  description="Value of the change in crop output, dollars per "
-                  "person per year, fitted on SSP2 and SSP3."))
+                  "monetary", "2005 USD per person per year", 1.0, "2005 USD per person a year", -1, "max",
+                  description="Value of the change in crop output, 2005 USD per person per year, fitted on SSP2 and "
+                  "SSP3.", to_2019_usd=USD_2005_TO_2019))
 
 BY_SLUG = {s.slug: s for s in SPECS}
 SECTOR_ORDER = ["mortality", "labor", "energy", "agriculture", "agriculture_value"]

@@ -2,7 +2,7 @@
 
 [![Docs](https://img.shields.io/badge/Docs-MkDocs-526CFE?logo=materialformkdocs&logoColor=white)](https://climateimpactlab.github.io/flex-damage/)
 [![Developer docs](https://img.shields.io/badge/Developer%20docs-Pipeline%20and%20API-3776AB?logo=python&logoColor=white)](https://climateimpactlab.github.io/flex-damage/#for-developers)
-[![Diagnostics](https://img.shields.io/badge/Diagnostics-2.0.0-526CFE?logo=materialformkdocs&logoColor=white)](https://climateimpactlab.github.io/flex-damage/diagnostics/v2.0.0/)
+[![Diagnostics](https://img.shields.io/badge/Diagnostics-2.1.0-526CFE?logo=materialformkdocs&logoColor=white)](https://climateimpactlab.github.io/flex-damage/diagnostics/v2.1.0/)
 [![Parameters](https://img.shields.io/badge/Parameters-10.5281%2Fzenodo.23048638-1682D4?logo=doi&logoColor=white)](https://doi.org/10.5281/zenodo.23048638)
 [![Tests](https://img.shields.io/github/actions/workflow/status/ClimateImpactLab/flex-damage/tests.yml?branch=main&label=Tests&logo=githubactions&logoColor=white)](https://github.com/ClimateImpactLab/flex-damage/actions/workflows/tests.yml)
 
@@ -34,9 +34,11 @@ Released at impact-region (~24k regions) and country resolution:
 - **Agricultural value**: combined (valued layer)
 
 Results come in a physical layer, in the units of each sector, and a valued
-layer, in dollars. By country, each dataset is fitted both on the means over
-the Monte Carlo draws and on every draw, and a constrained set of parameters
-sits beside the main one.
+layer, in dollars. Each dataset is fitted on the means over the Monte Carlo
+draws. By impact region it is also fitted on every draw, read from the
+projection files in rounds (since release 2.1.0), with gamma and its 19
+quantiles taken from the fit on means. A constrained set of parameters sits
+beside the main one.
 
 ## Quick start
 
@@ -53,9 +55,11 @@ ln -s /project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/agriculture agriculture
 python ../scripts/run.py ../configs/agriculture/corn.yaml
 ```
 
-The inputs of the 2.0.0 configs are on Midway, under
-`/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/`. A whole release is run
-with the workflow of `workflow/`: see the Pipeline page of the documentation.
+The input tables are on Midway, under
+`/project/cil/gcp/flex_damage_funcs/v2.0.0/inputs/`. The package builds them,
+and the draws folders of the fits on every draw, from the projection files
+with `flexdamage-build`. A whole release is run with the workflow of
+`workflow/`: see the Inputs and Pipeline pages of the documentation.
 
 The documentation site is built and deployed to GitHub Pages by
 `.github/workflows/pages.yml`, on every push to `main` that changes the docs.

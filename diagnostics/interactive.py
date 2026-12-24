@@ -14,6 +14,7 @@ from shapely.geometry.polygon import orient
 
 import figstyle as fs
 import paths
+import sitedata as sd
 from figures_dataset import T_RANGE, disp, headline, headline_words
 
 OUT = paths.DATA_OUT / "interactive"
@@ -30,7 +31,7 @@ def _clockwise(g):
 
 
 def geojson_name(ns):
-    kind = "ir" if ns.resolution == "ir" else "country"
+    kind = "ir" if sd.is_ir(ns.resolution) else "country"
     name = f"geo_{kind}.json"
     path = OUT / name
     if not path.exists():
@@ -61,7 +62,7 @@ def choropleth(ns, values, breaks, cmap, label, filename, extra=None, unit=""):
         hover += f"<br>{k}: %{{customdata[{i + 2}]:.4g}}"
     fig = go.Figure(go.Choropleth(
         geojson=geojson_name(ns), featureidkey="properties.region", locations=v.index, z=v.clip(lo, hi),
-        zmin=lo, zmax=hi, colorscale=_scale(cmap, cmap.N), marker_line_width=0.2 if ns.resolution != "ir" else 0,
+        zmin=lo, zmax=hi, colorscale=_scale(cmap, cmap.N), marker_line_width=0.2 if not sd.is_ir(ns.resolution) else 0,
         marker_line_color="#BDBDBD", customdata=np.stack(custom, axis=1), hovertemplate=hover + "<extra></extra>",
         colorbar=dict(title=dict(text=label, side="bottom"), orientation="h", thickness=10, len=0.55,
                       tickvals=list(breaks[::2]), y=-0.04, yanchor="top", outlinewidth=0.4)))

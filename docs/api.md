@@ -1,6 +1,6 @@
 # API Reference
 
-Documentation for the FlexDamage estimation pipeline.
+This page documents the Python interface of the FlexDamage estimation pipeline.
 
 ---
 
@@ -15,40 +15,36 @@ pipeline = FlexDamagePipeline("configs/agriculture_corn.yaml")
 result = pipeline.run()
 ```
 
-Main pipeline orchestrator for flexible damage function estimation.
+This class runs the whole estimation of one config, in these steps:
 
-Coordinates the full estimation pipeline:
-
-1. Standardize source data to fixed parquet format
-2. Estimate global income elasticity (gamma)
-3. Fit regional polynomials for each gamma quantile
-4. Compute error structure parameters
-5. Export results to CSV and JSON
+1. Standardize source data into a parquet file with a fixed layout.
+2. Estimate the global income elasticity, gamma.
+3. Fit regional polynomials for each gamma quantile.
+4. Compute error structure parameters.
+5. Export results to CSV and JSON.
 
 **Parameters:**
 
 | Name | Type | Description |
 |------|------|-------------|
-| `config_path` | `str` or `Path` | Path to YAML configuration file |
+| `config_path` | `str` or `Path` | Path to the YAML configuration file |
 
 **Attributes:**
 
 | Name | Type | Description |
 |------|------|-------------|
-| `config` | `RunConfig` | Validated configuration object |
+| `config` | `RunConfig` | Configuration, after validation |
 | `config_path` | `Path` | Path to the configuration file |
 
 #### `run() -> dict`
 
-Execute full estimation pipeline.
+Runs the whole estimation and returns a summary. Steps:
 
-Runs the complete estimation workflow:
-
-1. Standardize input data
-2. Estimate gamma via fixed-effects regression
-3. Fit regional polynomials for each gamma quantile
-4. Compute error terms (rho, zeta, eta)
-5. Export parameters to CSV and JSON
+1. Standardize input data.
+2. Estimate gamma with a fixed-effects regression.
+3. Fit regional polynomials for each gamma quantile.
+4. Compute error terms rho, zeta and eta.
+5. Export parameters to CSV and JSON.
 
 **Returns:**
 
@@ -56,11 +52,11 @@ Runs the complete estimation workflow:
 |-----|------|-------------|
 | `gamma` | `float` | Point estimate of income elasticity |
 | `gamma_se` | `float` | Standard error of gamma |
-| `n_regions` | `int` | Number of regions processed |
-| `n_observations` | `int` | Total observations |
-| `output_csv` | `str` | Path to output CSV file |
-| `output_global_json` | `str` | Path to global results JSON |
-| `timings` | `dict` | Timing for each pipeline stage |
+| `n_regions` | `int` | Number of regions fitted |
+| `n_observations` | `int` | Number of rows in the fit |
+| `output_csv` | `str` | Path of the CSV file written |
+| `output_global_json` | `str` | Path of the global results JSON |
+| `timings` | `dict` | Time taken by each step |
 
 ---
 
@@ -74,17 +70,17 @@ from flexdamage.build.standardize import standardize
 parquet_path = standardize(config)
 ```
 
-Transform source data into standardized parquet format.
+Turns source data into a standardized parquet file.
 
-Reads input data from any supported format (zarr, parquet, CSV) and produces
-a standardized parquet file with fixed column names for downstream estimation.
+Input can be zarr, parquet or CSV. Output always has the same column names,
+so later estimation steps read one layout whatever the source.
 
 **Parameters:**
 
 | Name | Type | Description |
 |------|------|-------------|
-| `config` | `RunConfig` | Pipeline configuration with column mappings and data source path |
-| `output_path` | `str` or `Path`, optional | Output path for standardized parquet. If None, creates a temp file |
+| `config` | `RunConfig` | Configuration, with column mappings and source data path |
+| `output_path` | `str` or `Path`, optional | Where to write the standardized parquet. With None, a temporary file is created |
 
 **Returns:**
 
@@ -94,14 +90,14 @@ a standardized parquet file with fixed column names for downstream estimation.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `region` | `str` | Region identifier |
+| `region` | `str` | Region code |
 | `year` | `int` | Year |
-| `y` | `float` | Outcome variable |
-| `T` | `float` | Temperature anomaly (°C) |
+| `y` | `float` | Outcome |
+| `T` | `float` | Temperature anomaly, in degrees C |
 | `log_income` | `float` | Natural log of GDP per capita |
 | `w` | `float` | Population weight |
-| `sdev` | `float` or `None` | MC standard deviation |
-| `scenario` | `str` or `None` | Scenario identifier |
+| `sdev` | `float` or `None` | Standard deviation over Monte Carlo draws |
+| `scenario` | `str` or `None` | Scenario code |
 | `y_sign` | `int` | Sign of y (+1 or -1) |
 
 ---
@@ -118,8 +114,9 @@ entry = build_ir_draws(
 print(entry["leaves_used"], entry["leaves_not_used"])
 ```
 
-Write the draws folder of one sector and layer: the input of a fit by impact
-region on every draw. The command `flexdamage-build` calls it.
+Writes the draws folder of one sector and layer. This folder is the input of
+a fit by impact region on every draw. Command `flexdamage-build` calls this
+function.
 
 **Parameters:**
 
@@ -127,24 +124,24 @@ region on every draw. The command `flexdamage-build` calls it.
 |------|------|-------------|
 | `sector` | `str` | `labor`, `mortality`, `agriculture`, `agriculture_value` or `energy` |
 | `layer` | `str` | `physical` or `valued` |
-| `store` | `str` or `Path` | Projection store of the sector |
+| `store` | `str` or `Path` | Sector projection store |
 | `climate` | `str` or `Path` | Temperature file |
 | `econ` | `str` or `Path` | Income store |
-| `weights` | `str` or `Path` | Folder of the weights tables of the climate models |
+| `weights` | `str` or `Path` | Folder of climate model weight tables |
 | `out` | `str` or `Path` | Draws folder to write |
-| `years` | `tuple` of `int`, optional | First and last year, those of the sector if not given |
-| `absent_as_zero` | `bool` | Give the weight 0 to a climate model the weights tables do not list |
-| `workers` | `int` | Processes that check the leaves |
-| `prices` | `str` or `Path`, optional | Prices file, for a layer valued at prices |
+| `years` | `tuple` of `int`, optional | First and last year. When not given, the sector's years |
+| `absent_as_zero` | `bool` | Gives weight 0 to a climate model the weight tables do not list |
+| `workers` | `int` | Number of processes that check leaves |
+| `prices` | `str` or `Path`, optional | Price file, for a layer that is valued at prices |
 
 **Returns:**
 
-`dict` - The entry of the folder, as written to `draws.json`.
+`dict` - Folder entry, as written to `draws.json`.
 
 **Raises:**
 
-`ValueError` when a climate model with a weight has no leaf to use in a
-scenario. The message names the scenarios and the models.
+`ValueError` when a climate model that has a weight has no leaf to use in a
+scenario. The message names the scenarios and models.
 
 ---
 
@@ -156,10 +153,10 @@ from flexdamage.build.draws import draws_tasks
 tasks = draws_tasks(config)
 ```
 
-Return the tasks of the rounds for a config with `data.format: draws`: one per
-climate model of each scenario. A task streams the rows of its leaves from the
-projection files. It raises `ValueError` when the columns of the config do not
-fit the draws folder.
+Returns round tasks for a config with `data.format: draws`. Each task is one
+climate model in one scenario. A task streams its leaves' rows from
+projection files. The function raises `ValueError` when columns named in the
+config do not match the draws folder.
 
 ---
 
@@ -174,12 +171,13 @@ global_results = estimate_gamma(con, config)
 gamma = global_results["gamma"]
 ```
 
-Estimate global income elasticity (gamma) via fixed-effects regression.
+Estimates the global income elasticity, gamma, with a fixed-effects
+regression.
 
-Uses pyfixest for fast high-dimensional fixed effects regression with two-way
-clustered standard errors (Cameron, Gelbach & Miller 2011).
+It uses pyfixest, which handles many fixed effects quickly. Standard errors
+are clustered two ways (Cameron, Gelbach & Miller 2011).
 
-The regression model is:
+The regression is:
 
 ```
 y = gamma * log_income + FE(region x temp_bin x sign) + FE(year) + epsilon
@@ -189,8 +187,8 @@ y = gamma * log_income + FE(region x temp_bin x sign) + FE(year) + epsilon
 
 | Name | Type | Description |
 |------|------|-------------|
-| `con` | `duckdb.DuckDBPyConnection` | Active DuckDB connection with 'standardized' view |
-| `config` | `RunConfig` | Pipeline configuration with gamma estimation settings |
+| `con` | `duckdb.DuckDBPyConnection` | Open DuckDB connection with the view 'standardized' |
+| `config` | `RunConfig` | Configuration, with gamma estimation settings |
 
 **Returns:**
 
@@ -198,18 +196,18 @@ y = gamma * log_income + FE(region x temp_bin x sign) + FE(year) + epsilon
 |-----|------|-------------|
 | `gamma` | `float` | Point estimate of income elasticity |
 | `gamma_se` | `float` | Clustered standard error |
-| `gamma_se_iid` | `float` | IID (homoskedastic) standard error |
-| `gamma_se_hc1` | `float` | HC1 standard error, no clustering |
+| `gamma_se_iid` | `float` | Standard error assuming equal variance (IID) |
+| `gamma_se_hc1` | `float` | HC1 standard error, without clustering |
 | `gamma_se_clustered` | `float` | Two-way clustered standard error, equal to `gamma_se` |
-| `gamma_quantiles` | `list` | 19 quantiles from N(gamma, SE) |
-| `r_squared` | `float` | R-squared of the FE regression |
-| `n_obs` | `int` | Number of observations |
-| `n_fe_groups` | `int` | Number of fixed effect groups |
+| `gamma_quantiles` | `list` | 19 quantiles drawn from N(gamma, SE) |
+| `r_squared` | `float` | R-squared of the fixed-effects regression |
+| `n_obs` | `int` | Number of rows |
+| `n_fe_groups` | `int` | Number of fixed-effect groups |
 
 **Notes:**
 
-Positive gamma indicates adaptation: richer regions experience smaller damages
-from the same temperature change.
+A positive gamma indicates adaptation. Richer regions then suffer smaller
+damages from the same change in temperature.
 
 ---
 
@@ -221,23 +219,24 @@ from flexdamage.estimation.regional import fit_regional_polynomials
 regional_df = fit_regional_polynomials(con, gamma, config)
 ```
 
-Fit regional polynomial coefficients (alpha, beta) for all regions.
+Fits the polynomial coefficients alpha and beta of every region.
 
-Fits the model for each region i:
+For each region i, the model is:
 
 ```
 y_norm = intercept + alpha_i * T + beta_i * T^2 + epsilon
 ```
 
-where `y_norm = y * Y^(-gamma)` is the income-normalized outcome.
+Here `y_norm = y * Y^(-gamma)` is the outcome with the income effect taken
+out.
 
 **Parameters:**
 
 | Name | Type | Description |
 |------|------|-------------|
-| `con` | `duckdb.DuckDBPyConnection` | Active DuckDB connection with 'standardized' view |
-| `gamma` | `float` | Income elasticity value (called once per quantile) |
-| `config` | `RunConfig` | Pipeline configuration with constraints and settings |
+| `con` | `duckdb.DuckDBPyConnection` | Open DuckDB connection with the view 'standardized' |
+| `gamma` | `float` | Income elasticity. The function is called once per quantile |
+| `config` | `RunConfig` | Configuration, with constraints and other settings |
 
 **Returns:**
 
@@ -245,20 +244,21 @@ where `y_norm = y * Y^(-gamma)` is the income-normalized outcome.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `region` | `str` | Region identifier |
+| `region` | `str` | Region code |
 | `gamma` | `float` | Gamma value used |
 | `alpha` | `float` | Linear temperature coefficient |
 | `beta` | `float` | Quadratic temperature coefficient |
 | `sigma11` | `float` | Variance of alpha |
-| `sigma12` | `float` | Covariance of alpha, beta |
+| `sigma12` | `float` | Covariance of alpha and beta |
 | `sigma22` | `float` | Variance of beta |
-| `rsqr1` | `float` | R-squared of polynomial fit |
-| `n` | `int` | Number of observations |
+| `rsqr1` | `float` | R-squared of the polynomial fit |
+| `n` | `int` | Number of rows |
 
 **Notes:**
 
-Uses vectorized OLS via sufficient statistics (no Python loops over regions).
-Constraints (e.g., `beta <= 0` for agriculture) are applied post-estimation.
+The fit is ordinary least squares on sufficient statistics, computed for all
+regions at once, with no Python loop over regions. Constraints, such as
+`beta <= 0` for agriculture, are applied after estimation.
 
 ---
 
@@ -270,9 +270,9 @@ from flexdamage.estimation.errors import compute_all_error_terms
 error_df = compute_all_error_terms(con, regional_params, gamma, config)
 ```
 
-Compute error structure parameters (rho, zeta, eta) for all regions.
+Computes error structure parameters, rho, zeta and eta, for every region.
 
-Computes the error decomposition for Monte Carlo sampling:
+These split the error so that Monte Carlo draws can be made from it:
 
 ```
 epsilon = rho * u_global + zeta * T * v_scenario + eta * noise
@@ -282,10 +282,10 @@ epsilon = rho * u_global + zeta * T * v_scenario + eta * noise
 
 | Name | Type | Description |
 |------|------|-------------|
-| `con` | `duckdb.DuckDBPyConnection` | Active DuckDB connection with 'standardized' view |
-| `regional_params` | `pandas.DataFrame` | Regional parameters with columns [region, intercept, alpha, beta] |
-| `gamma` | `float` | Gamma value used for income normalization |
-| `config` | `RunConfig` | Pipeline configuration |
+| `con` | `duckdb.DuckDBPyConnection` | Open DuckDB connection with the view 'standardized' |
+| `regional_params` | `pandas.DataFrame` | Regional parameters, with columns [region, intercept, alpha, beta] |
+| `gamma` | `float` | Gamma value used to take the income effect out of the outcome |
+| `config` | `RunConfig` | Configuration |
 
 **Returns:**
 
@@ -293,11 +293,11 @@ epsilon = rho * u_global + zeta * T * v_scenario + eta * noise
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `region` | `str` | Region identifier |
-| `rho` | `float` | Correlation with global residual process |
-| `zeta` | `float` | Temperature-dependent error scale |
-| `eta` | `float` | Residual noise standard deviation |
-| `rsqr2` | `float` | R-squared of error model fit |
+| `region` | `str` | Region code |
+| `rho` | `float` | Correlation with global residuals |
+| `zeta` | `float` | Error scale that grows with temperature |
+| `eta` | `float` | Standard deviation of remaining noise |
+| `rsqr2` | `float` | R-squared of the error model |
 
 ---
 
@@ -312,31 +312,32 @@ global_results = rounds.gamma()
 tables = rounds.regional()
 ```
 
-The estimation of one config in rounds over the partial sums of its tasks,
-the sums backend. `FlexDamagePipeline` uses it when the config sets
-`estimation.gamma.backend: sums`, and the command `flexdamage-rounds` runs it
-or one of its steps.
+This class is the sums backend. It estimates one config in rounds, from its
+tasks' partial sums, so rows never need to be in memory at once.
+`FlexDamagePipeline` uses it when the config sets
+`estimation.gamma.backend: sums`. Command `flexdamage-rounds` runs it in full
+or one step at a time.
 
 **Parameters:**
 
 | Name | Type | Description |
 |------|------|-------------|
-| `config` | `RunConfig` | Pipeline configuration |
-| `tasks` | `list` | Tasks that together hold every row once: those of `draws_tasks`, or a `TableTask` on a standardized parquet |
-| `run_dir` | `str` or `Path` | Run folder, kept between runs |
-| `workers` | `int` | Processes that map tasks at the same time |
-| `keep` | `bool` | Keep the partials of round b after its reduce |
+| `config` | `RunConfig` | Configuration |
+| `tasks` | `list` | Tasks that together hold every row exactly once: tasks of `draws_tasks`, or a `TableTask` on a standardized parquet |
+| `run_dir` | `str` or `Path` | Run folder, kept from one run to the next |
+| `workers` | `int` | Number of processes that map tasks at the same time |
+| `keep` | `bool` | Keeps round b partial sums after its reduce |
 
 **Methods:**
 
-| Method | What it does |
+| Method | Action |
 |--------|--------------|
-| `gamma()` | Runs rounds a and b and returns the results of the gamma step, with the keys of `estimate_gamma` |
-| `regional(gamma_quantiles=None)` | Runs rounds c and d and returns one table of regional parameters with their error terms per gamma value |
-| `sums()` | Runs rounds a and b and the map of round c, which fits with other constraints can share |
+| `gamma()` | Runs rounds a and b. Returns gamma step results, with `estimate_gamma` keys |
+| `regional(gamma_quantiles=None)` | Runs rounds c and d. Returns, for each gamma value, one table of regional parameters with their error terms |
+| `sums()` | Runs rounds a and b and the map of round c. Fits that differ only in constraints can share these |
 | `map(round_name, task_name)` | Maps one task of one round |
-| `reduce(round_name)` | Adds the partials of one round, solves, and writes its tables and `result.json` |
-| `counts()` | Returns the rows and the regions of the tasks |
+| `reduce(round_name)` | Adds up one round's partial sums, solves, and writes its tables and `result.json` |
+| `counts()` | Returns task rows and regions |
 
 ---
 
@@ -351,43 +352,44 @@ paths = export_parameters(regional_results, global_results, config)
 print(f"CSV: {paths['csv']}")
 ```
 
-Export estimation results to standardized CSV and JSON files.
+Writes estimation results to CSV and JSON files with a fixed layout.
 
-Creates three output files:
+It writes three files:
 
-- `{sector}__{subsector}__regional_parameters.csv` - 12-column parameter file
-- `{sector}__{subsector}__global_results.json` - Gamma estimation results
-- `{sector}__{subsector}__metadata.json` - Run configuration and statistics
+- `{sector}__{subsector}__regional_parameters.csv`, the parameters, in 13 columns.
+- `{sector}__{subsector}__global_results.json`, gamma estimation results.
+- `{sector}__{subsector}__metadata.json`, run configuration and statistics.
 
 **Parameters:**
 
 | Name | Type | Description |
 |------|------|-------------|
 | `regional_results` | `pandas.DataFrame` | Regional parameters for all gamma quantiles |
-| `global_results` | `dict` | Global estimation results from estimate_gamma() |
-| `config` | `RunConfig` | Pipeline configuration |
-| `output_dir` | `str` or `Path`, optional | Output directory. Defaults to config.output.parameters_dir |
+| `global_results` | `dict` | Global results, from estimate_gamma() |
+| `config` | `RunConfig` | Configuration |
+| `output_dir` | `str` or `Path`, optional | Folder to write to. By default, config.output.parameters_dir |
 
 **Returns:**
 
-`dict` with keys `csv`, `global_json`, `metadata_json` containing paths to output files.
+`dict` with keys `csv`, `global_json` and `metadata_json`, which hold the paths of files written.
 
-**CSV columns (12 total):**
+**CSV columns (13 with `output.quantile_column`, 12 without):**
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `region` | `str` | Region identifier |
+| `region` | `str` | Region code |
 | `gamma` | `float` | Gamma quantile value used |
 | `alpha` | `float` | Linear temperature coefficient |
 | `beta` | `float` | Quadratic temperature coefficient |
 | `sigma11` | `float` | Variance of alpha |
-| `sigma12` | `float` | Covariance of alpha, beta |
+| `sigma12` | `float` | Covariance of alpha and beta |
 | `sigma22` | `float` | Variance of beta |
 | `rho` | `float` | Correlation with global residuals |
-| `zeta` | `float` | Slope of \|residuals\| vs T |
-| `eta` | `float` | Std dev of residual noise |
-| `rsqr1` | `float` | R² of regional polynomial fit |
-| `rsqr2` | `float` | R² of error term fit |
+| `zeta` | `float` | Slope of \|residuals\| against T |
+| `eta` | `float` | Spread of \|residuals\| around zeta * T |
+| `rsqr1` | `float` | R-squared of the regional polynomial fit |
+| `rsqr2` | `float` | R-squared of the error term fit |
+| `quantile` | `float` | Probability of the row's gamma quantile (with `output.quantile_column`) |
 
 ---
 
@@ -402,15 +404,15 @@ config = load_config("configs/agriculture_corn.yaml")
 print(config.run.name)
 ```
 
-Load and validate a YAML configuration file.
+Reads a YAML configuration file and checks it.
 
 **Parameters:**
 
 | Name | Type | Description |
 |------|------|-------------|
-| `path` | `str` or `Path` | Path to YAML configuration file |
+| `path` | `str` or `Path` | Path to the YAML configuration file |
 
 **Returns:**
 
-`RunConfig` - Validated configuration object with nested attributes for
-`run`, `data`, `estimation`, `output`, and `execution` settings.
+`RunConfig` - Configuration, after validation. Its attributes `run`, `data`,
+`estimation`, `output` and `execution` hold each section's settings.

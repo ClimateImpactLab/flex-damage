@@ -34,10 +34,13 @@ def _setup(data, out):
 
 
 def save_svg(fig, path):
-    """SVG with no date or tool in it, ASCII only. The maps are rasters inside it, at 150 dpi."""
+    """SVG with no date or tool in it, ASCII only, one font. The maps are rasters inside it, at 150 dpi."""
     fig.savefig(path, format="svg", dpi=150, bbox_inches="tight", pad_inches=0.03,
                 metadata={"Creator": None, "Date": None, "Format": None, "Type": None})
-    path.write_bytes(path.read_text(encoding="utf-8").encode("ascii", "xmlcharrefreplace"))
+    import figstyle as fs
+
+    text = fs.one_font(path.read_text(encoding="utf-8"))
+    path.write_bytes(text.encode("ascii", "xmlcharrefreplace"))
 
 
 def run_page(name, template_name, fills, figdir, rel):
@@ -47,7 +50,7 @@ def run_page(name, template_name, fills, figdir, rel):
     import pages
     import sitedata as sd
 
-    template = (HERE / "templates" / template_name).read_text()
+    template = pages.select_fits((HERE / "templates" / template_name).read_text(), fills["fill"].get("FITS"))
     marks = {**fills["fill"], **pages.build_values()}
     figdir.mkdir(parents=True, exist_ok=True)
     ns, cells, problems = {"__name__": f"page_{name}"}, {}, []
@@ -84,7 +87,20 @@ def run_page(name, template_name, fills, figdir, rel):
         else:
             cells[label] = {"kind": "text", "text": buf.getvalue()}
     plt.close("all")
+    # a figure the page no longer makes is not left behind for the archive
+    made = {Path(c["file"]).name for c in cells.values() if c.get("kind") == "figure"}
+    for old in figdir.glob("*.svg"):
+        if old.name not in made:
+            old.unlink()
     return {"template": template_name, **fills, "cells": cells}, problems
+
+
+def fits_of(slug):
+    """The fits of a dataset page that the release has, in the order of the page."""
+    import sitedata as sd
+
+    d = sd.Dataset(slug)
+    return [r for r in sd.RESOLUTIONS if d.present(r)]
 
 
 def dataset_fills(slug):
@@ -92,10 +108,12 @@ def dataset_fills(slug):
     from datasets import BY_SLUG
 
     spec = BY_SLUG[slug]
+    fits = fits_of(slug)
     fill = {"SLUG": slug, "TITLE": spec.title, "DESCRIPTION": spec.description, "UNIT": spec.unit,
             "DISPLAY": spec.display_unit, "CLASS": spec.unit_class, "BOUND": spec.bound_text, "LAYER": spec.layer,
             "SCALE_NOTE": (f"The files hold {spec.unit}; figures show {spec.display_unit}." if spec.scale != 1
-                           else f"Figures show {spec.display_unit}.")}
+                           else f"Figures show {spec.display_unit}."),
+            "FITS": ",".join(fits)}
     for k, v in pc.findings(slug).items():
         fill["F_" + k] = v
     return {"fill": fill}
@@ -112,7 +130,7 @@ def one(task):
             template = "dataset.md"
         else:
             fills = {"fill": {}}
-            template = "overview.md"
+            template = "resources.md" if name == "resources" else "overview.md"
         values, problems = run_page(name, template, fills, paths.PAGES / "figures" / name, f"figures/{name}")
     except Exception as e:
         return name, [f"{name}: the page failed: {type(e).__name__}: {e}\n{traceback.format_exc(limit=6)}"], 0.0
@@ -139,17 +157,27 @@ def main(argv=None):
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", "1")))
-    ap.add_argument("pages", nargs="*", help="dataset slugs, index for the overview, guide for the methodology")
+    ap.add_argument("pages", nargs="*", help="dataset slugs, index for the overview, resources for the resources of "
+                                             "the run, guide for the methodology")
+    ap.add_argument("--skip", nargs="*", default=[], help="pages to leave out of a run of all pages")
     a = ap.parse_args(argv)
     _setup(a.data, a.out)
     from datasets import SPECS
 
-    names = a.pages or ["guide", "index"] + [s.slug for s in SPECS]
+    names = [n for n in (a.pages or ["guide", "index", "resources"] + [s.slug for s in SPECS]) if n not in a.skip]
     if "guide" in names:
         guide()
         print("figures of the methodology page", flush=True)
-    tasks = [("overview" if n == "index" else "dataset", n) for n in names if n != "guide"]
+    tasks = [("overview" if n in ("index", "resources") else "dataset", n) for n in names if n != "guide"]
     problems = []
+    # A fit is in the release when a dataset page has it; a page without it is a problem, not a smaller page
+    fits = {s.slug: set(fits_of(s.slug)) for s in SPECS}
+    release_fits = set().union(*fits.values())
+    print("fits of the release: " + ", ".join(r for r in ("ir", "ir_draws", "country", "draws") if r in release_fits),
+          flush=True)
+    for slug, have in fits.items():
+        for r in sorted(release_fits - have):
+            problems.append(f"{slug}: the release has fits {r} for other pages, not for this one")
     if a.jobs > 1 and len(tasks) > 1:
         import multiprocessing as mp
 

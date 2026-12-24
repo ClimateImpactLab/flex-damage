@@ -70,7 +70,8 @@ def _share_pop(values, ns):
     return float(w[ok & (values > 0)].sum() / w[ok].sum()) if ok.any() else np.nan
 
 
-KEYS = ["D0", "D0c", "D1", "D2", "D3", "D3d", "D2c", "D3c", "D3dc", "D4", "D4b", "D5", "D5g", "D6", "D8a", "D10",
+KEYS = ["D0", "D0c", "D1", "D2", "D3", "D3d", "D3i", "D2c", "D3c", "D3dc", "D3ic", "D4", "D4b", "D5", "D5d", "D5g",
+        "D6", "D8a", "D10",
         "D11", "D12", "summary", "SCNnote"] + [f"{k}_{r}" for k in ("D8b", "D8cd", "D8e", "D9", "SCN")
                                                 for r in sd.RESOLUTIONS]
 
@@ -79,7 +80,7 @@ def findings(slug):
     """The findings of the captions. A finding whose parts are missing is left empty, and so is its figure."""
     out = {k: "" for k in KEYS}
     b = bundles(slug)
-    steps = [_f_lead, _f_gamma, _f_coef, _f_curves, _f_errors, _f_constraint, _f_fit, _f_dist]
+    steps = [_f_lead, _f_gamma, _f_coef, _f_curves, _f_errors, _f_errors_draws, _f_constraint, _f_fit, _f_dist]
     steps += [(lambda b, o, r=r: o.update(_by_resolution(b, b["d"].spec, r))) for r in sd.RESOLUTIONS]
     for step in steps:
         try:
@@ -130,7 +131,7 @@ def _f_gamma(b, out):
     spec = b["d"].spec
     gi, gc = b["A_ir"].global_results, b["A_country"].global_results
     if spec.fixed is not None:
-        out["D1"] = f"**Gamma is fixed at {F(spec.fixed)} by the config, for both fits.**"
+        out["D1"] = f"**Gamma is fixed at {F(spec.fixed)} by the config, for every fit.**" + _draws_words(b)
         return
     if spec.unit_class == "open":
         lead = f"Gamma is {F(gi['gamma'])} by impact region and {F(gc['gamma'])} by country, in a class with no band"
@@ -145,7 +146,23 @@ def _f_gamma(b, out):
         else:
             lead = (f"Gamma is {F(gi['gamma'])} by impact region, {_band_words(di, fi)}, and {F(gc['gamma'])} by "
                     f"country, {_band_words(dc, fc)}")
-    out["D1"] = f"**{lead}.** Fits on every draw take the gamma of the fit by country on means."
+    out["D1"] = f"**{lead}.**" + _draws_words(b)
+
+
+def _draws_words(b):
+    """The gamma fitted on every draw, which the fits on every draw keep beside the gamma of their fit on means."""
+    said = []
+    for res, where in (("ir_draws", "by impact region"), ("draws", "by country")):
+        v = dict.get(b, f"A_{res}")
+        if v is None or isinstance(v, sd.Missing):
+            continue
+        fitted = (v.global_results.get("gamma_fitted") or {}).get("gamma")
+        if fitted is not None:
+            said.append(f"{F(fitted)} {where}")
+    if not said:
+        return ""
+    return (" Fits on every draw take the gamma and quantiles of their fit on means; fitted on every draw, gamma is "
+            + " and ".join(said) + ".")
 
 
 def _on_bound(med_c):
@@ -153,7 +170,7 @@ def _on_bound(med_c):
 
 
 def _f_coef(b, out):
-    for res, key in (("ir", "D2"), ("country", "D3"), ("draws", "D3d")):
+    for res, key in (("ir", "D2"), ("ir_draws", "D3i"), ("country", "D3"), ("draws", "D3d")):
         try:
             m = b[f"A_{res}"].med
             out[key] = (f"**alpha is above 0 in {100 * (m.alpha > 0).mean():.0f} percent of the "
@@ -202,6 +219,18 @@ def _f_errors(b, out):
     slope = np.polyfit(yr.index.to_numpy(dtype=float), yr.to_numpy(), 1)[0] * 10
     out["D5g"] = (f"**Residuals of the global fit drift by {F(slope)} per decade on average, against a spread of "
                   f"{F(g.res.std())} across years and scenarios, in {spec.display_unit}.**")
+
+
+def _f_errors_draws(b, out):
+    pairs = sd.error_pairs(b["d"].spec.slug)
+    words = []
+    for term in ("zeta", "eta"):
+        x, y = pairs[f"{term}_means"], pairs[f"{term}_draws"]
+        ok = (x > 0) & (y > 0)
+        r = float(np.median(y[ok] / x[ok]))
+        words.append(f"{term} {F(r)} times")
+    out["D5d"] = (f"**Fitted on every draw, the median region has {words[0]} and {words[1]} the value fitted on "
+                  f"means.**")
 
 
 def _f_constraint(b, out):

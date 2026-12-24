@@ -1,9 +1,10 @@
 """Test of extract.py on made-up files laid out as on Midway.
 
 Run with pytest, or as  python diagnostics/tests/test_extract.py WORKDIR.
-Two runs with four datasets each: one by impact region (the column names of the impact region configs), one by
+Two runs with five datasets each: one by impact region (the column names of the impact region configs), one by
 country fitted on means (the `_model_weighted` names), one by country fitted on every draw, whose input is gone,
-so it is checked against the input of its twin on means, and one by country whose input has no SSP3, as spring and
+so it is checked against the input of its twin on means, one by impact region fitted on every draw, whose input is
+a draws folder, checked against its twin by impact region, and one by country whose input has no SSP3, as spring and
 winter wheat, so its worst regions by error are those of RCP 8.5 SSP2. The projection is made from known alpha, beta and gamma,
 so the emulator must match it where the noise is zero, and the tables are checked against pandas. The runs differ
 in beta (clipped at 0 in the constrained one), so their emulators differ.
@@ -24,11 +25,13 @@ PROBS = np.round(np.arange(0.05, 0.951, 0.05), 2)
 RUNS = ("unconstrained", "constrained")
 YCOL, TCOL = "adjusted_mortality_ub", "temperature_anomaly_2001_2010"
 MEANS, DRAWS = "agriculture__corn_country_means__physical", "agriculture__corn_country_draws__physical"
+IR, IR_DRAWS = "agriculture__corn__physical", "agriculture__corn_draws__physical"
+TWIN = {DRAWS: MEANS, IR_DRAWS: IR}
 NO_SSP3 = "agriculture__wheat_spring_country_means__physical"
 ALPHA_SHIFT = 0.25   # the fit on every draw differs from the fit on means by this much in alpha
 # base: (y column, temperature column, gamma, noise)
 DATASETS = {
-    "agriculture__corn__physical": (YCOL, TCOL, -0.44, 0.0),
+    IR: (YCOL, TCOL, -0.44, 0.0),
     MEANS: (YCOL + "_model_weighted", TCOL + "_model_weighted", -0.40, 1e-4),
     NO_SSP3: (YCOL + "_model_weighted", TCOL + "_model_weighted", -0.30, 1e-4),
 }
@@ -137,7 +140,11 @@ def main(work):
     df_m, reg_m, _ = made[MEANS]
     gone = work / "inputs" / "agriculture" / "physical" / "country_draws" / "corn_country_draws.parquet"
     write_run_files(work, DRAWS, reg_m, DATASETS[MEANS][2], gone, YCOL, TCOL, alpha_shift=ALPHA_SHIFT, seed=7)
-    all_bases = list(DATASETS) + [DRAWS]
+    # by impact region on every draw: its input is a draws folder, which the extract does not read
+    df_i, reg_i, _ = made[IR]
+    folder = work / "inputs" / "agriculture" / "physical" / "ir_draws" / "corn_ir_draws"
+    write_run_files(work, IR_DRAWS, reg_i, DATASETS[IR][2], folder, YCOL, TCOL, alpha_shift=ALPHA_SHIFT, seed=8)
+    all_bases = list(DATASETS) + [DRAWS, IR_DRAWS]
     env = dict(os.environ, FD2_INPUTS=str(work / "inputs"), FD2_PARAMETERS=str(work / "parameters"),
                SLURM_CPUS_PER_TASK="2", SLURM_MEM_PER_NODE="4000")
     out = work / "out"
@@ -148,6 +155,7 @@ def main(work):
         for base, (df, reg, _) in made.items():
             check(out, run, base, DATASETS[base], df, reg)
         check(out, run, DRAWS, DATASETS[MEANS], df_m, reg_m, alpha_shift=ALPHA_SHIFT)
+        check(out, run, IR_DRAWS, DATASETS[IR], df_i, reg_i, alpha_shift=ALPHA_SHIFT)
         # an input without SSP3: the three worst by error are those of RCP 8.5 SSP2
         fit = pd.read_parquet(out / run / f"{NO_SSP3}__fit_2080_2099.parquet")
         lead = fit[(fit.rcp == "rcp85") & (fit.ssp == "SSP2")].groupby("region")[["projection", "emulator"]].mean()
@@ -161,9 +169,9 @@ def main(work):
             f"{b}__{t}.parquet" for b in all_bases for t in
             ("context_2050_ssp2", "fit_2080_2099", "global_means", "residual_bins", "rows_selected"))
         for d in man["datasets"]:
-            inp = made[MEANS if d["base"] == DRAWS else d["base"]][2]
+            inp = made[TWIN.get(d["base"], d["base"])][2]
             assert d["input"] == str(inp) and d["input_realpath"] == os.path.realpath(inp)
-            assert d["input_of"] == (MEANS if d["base"] == DRAWS else d["base"])
+            assert d["input_of"] == TWIN.get(d["base"], d["base"])
     draws = DRAWS
     # the two runs have different emulators
     f0, f1 = (pd.read_parquet(out / r_ / f"{draws}__fit_2080_2099.parquet") for r_ in RUNS)
@@ -179,10 +187,10 @@ def main(work):
         m["data"]["source"] = src
         bad.write_text(json.dumps(m))
     r = run_script(env, work / "out2", "--runs", "unconstrained")
-    # the fit on every draw reads the input of its twin, refused as well
-    assert r.returncode == 1 and r.stdout.count("PermissionError") == 3
+    # the two fits on every draw read the input of their twins, refused as well
+    assert r.returncode == 1 and r.stdout.count("PermissionError") == 4
     man = json.loads((work / "out2" / "unconstrained" / "extract_manifest.json").read_text())
-    assert len(man["failed"]) == 3 and [d["base"] for d in man["datasets"]] == [NO_SSP3]
+    assert len(man["failed"]) == 4 and [d["base"] for d in man["datasets"]] == [NO_SSP3]
     assert not (work / "out2" / "constrained").exists()
 
     # an output folder inside the release place is refused
@@ -197,7 +205,7 @@ def main(work):
     assert r.returncode == 1
     man = json.loads((work / "out3" / "constrained" / "extract_manifest.json").read_text())
     assert [f["base"] for f in man["failed"]] == [draws] and "FileNotFoundError" in man["failed"][0]["error"]
-    assert len(man["datasets"]) == 3
+    assert len(man["datasets"]) == len(all_bases) - 1
 
 
 def test_extract(tmp_path):
@@ -225,3 +233,13 @@ if __name__ == "__main__":
     main(sys.argv[1])
     test_headline_scenario()
     print("all checks passed")
+
+
+def test_twin_of():
+    sys.path.insert(0, str(SCRIPT.parent))
+    import extract
+
+    assert extract.twin_of(DRAWS) == MEANS
+    assert extract.twin_of(IR_DRAWS) == IR
+    assert extract.twin_of("labor__high_risk_draws__valued") == "labor__high_risk__valued"
+    assert extract.twin_of(MEANS) is None and extract.twin_of(IR) is None
