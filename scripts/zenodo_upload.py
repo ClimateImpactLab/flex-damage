@@ -126,7 +126,7 @@ SAMPLE_FOLDERS = {
 RUNS = {"unconstrained": "none", "constrained": "bounds"}
 
 
-# Which code and which environment wrote the files of a release, by its version
+# The note of each release: what changed, or which code and environment wrote its files
 RELEASE_NOTES = {
     "2.0.0": (
         "The files of this release were written by the code at commit 1c9eea4 of "
@@ -135,11 +135,22 @@ RELEASE_NOTES = {
         "and pandas 3.0.2. Version 2.0.0 of the package gives the same numbers. "
         "rho is 0 in the regions whose outcome has no variation."
     ),
+    "2.1.0": (
+        "Release 2.1.0 adds 23 fits by impact region on every Monte Carlo draw in "
+        "each run. They take gamma and its uncertainty from the same dataset fitted "
+        "on means, so only the regional curves and the error terms change. Fits by "
+        "country on every draw now carry that uncertainty too: in 2.0.0 their 19 "
+        "gamma quantiles were all equal, except for the labor risk groups, whose "
+        "gamma is fixed. Fits on means match 2.0.0, except valued energy. Energy "
+        "physical values are in GJ per person per year, not kWh as 2.0.0 said, and "
+        "valued energy is now priced after converting GJ to kWh, so it is about 278 "
+        "times larger than in 2.0.0. Income is in 2019 USD PPP per person."
+    ),
 }
 
 
 def release_note(version: str) -> str:
-    """Return the note on the code and the environment that wrote a release, or an empty string."""
+    """Return the note of a release, or an empty string."""
     return RELEASE_NOTES.get(version, "")
 
 
@@ -540,7 +551,7 @@ def generate_readme(version: str, datasets: List[dict], run: Optional[str] = Non
     run_paragraph = run_text(version, run)
     if run_paragraph:
         run_paragraph = "\n\n" + run_paragraph
-    # Which code and environment wrote the files, for the releases that say it
+    # The note of the release, for the releases that have one
     note = release_note(version)
     if note:
         run_paragraph += "\n\n" + "\n".join(textwrap.wrap(note, 76))
